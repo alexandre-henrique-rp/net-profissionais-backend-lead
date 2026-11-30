@@ -1,14 +1,26 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import type { AuthUser } from '../common/auth/auth.types.js';
 import { BusinessException } from '../common/errors/business.exception.js';
 import {
   LeadTimelineNoteType,
+  Prisma,
   TenantLeadStatus,
 } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { CreateTimelineNoteDto } from './dto/create-timeline-note.dto.js';
+import type {
+  UpdateLeadCompanyDto,
+  UpdateLeadContactDto,
+  UpdateLeadDto,
+  UpdateLeadSpecialDateDto,
+} from './dto/update-lead.dto.js';
 import type { UnlinkLeadDto } from './dto/unlink-lead.dto.js';
-import { LEAD_DETAIL_ERROR_CODES, TIMELINE_NOTE_DEFAULT_TITLES, UUID_PATTERN } from './lead-detail.constants.js';
+import type { UpdateTimelineNoteDto } from './dto/update-timeline-note.dto.js';
+import {
+  LEAD_DETAIL_ERROR_CODES,
+  TIMELINE_NOTE_DEFAULT_TITLES,
+  UUID_PATTERN,
+} from './lead-detail.constants.js';
 import {
   leadDetailInclude,
   toLeadDetailResponse,
@@ -33,10 +45,15 @@ const DEFAULT_UNLINK_REASON =
  */
 @Injectable()
 export class LeadDetailService {
+  private readonly logger = new Logger(LeadDetailService.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
   /** `GET /leads/:id` — as 3 abas da gaveta num objeto. */
-  async getDetail(tenantLeadId: string, user: AuthUser): Promise<LeadDetailResponse> {
+  async getDetail(
+    tenantLeadId: string,
+    user: AuthUser,
+  ): Promise<LeadDetailResponse> {
     const row = await this.findDetail(tenantLeadId, user.tenantId);
     this.assertCanRead(user, row.assignedUserId);
 
@@ -79,11 +96,19 @@ export class LeadDetailService {
     // clique; sem ele, o contato é o próprio momento do registro.
     const contactedAt = dto.contacted_at ? new Date(dto.contacted_at) : now;
 
+    // O nome do autor é congelado na escrita: se o colaborador for excluído, a
+    // conversa continua attributada a ele (ADR-004).
+    const autor = await this.prisma.user.findFirst({
+      where: { id: user.userId, tenantId: user.tenantId },
+      select: { name: true },
+    });
+
     const note = await this.prisma.$transaction(async (tx) => {
       const created = await tx.leadTimelineNote.create({
         data: {
           tenantLeadId,
           userId: user.userId,
+          authorName: autor?.name ?? null,
           type: dto.type,
           title: title || TIMELINE_NOTE_DEFAULT_TITLES[dto.type],
           content: content.length > 0 ? content : null,
@@ -100,6 +125,270 @@ export class LeadDetailService {
     });
 
     return toTimelineNoteResponse(note);
+  }
+
+  /**
+   * `PATCH /leads/:id/timeline-notes/:noteId` — corrige o texto de uma nota.
+   *
+   * Regras (AC-274 a AC-277):
+   * - **Só o autor** edita a própria nota; o **Administrador** edita qualquer
+   *   uma. Qualquer outro recebe 403 e o texto original fica como está.
+   * - A edição **não** mexe em `lastContactAt`: só *criar* nota conta como
+   *   contato — corrigir o texto de uma anotação antiga não pode "renovar" o
+   *   alerta de lead parado.
+   * - A edição **não** vira entrada nova na linha do tempo (Q-041): a anotação
+   *   passa a exibir "editado em DD/MM".
+   */
+  async updateTimelineNote(
+    tenantLeadId: string,
+    noteId: string,
+    user: AuthUser,
+    dto: UpdateTimelineNoteDto,
+  ): Promise<TimelineNoteResponse> {
+    const row = await this.findDetail(tenantLeadId, user.tenantId);
+    this.assertCanRead(user, row.assignedUserId);
+
+    const note = await this.prisma.leadTimelineNote.findFirst({
+      where: {
+        id: noteId,
+        tenantLeadId,
+        tenantLead: { tenantId: user.tenantId },
+      },
+      include: { user: { select: { id: true, name: true } } },
+    });
+
+    if (!note) {
+      throw new BusinessException(
+        404,
+        LEAD_DETAIL_ERROR_CODES.timelineNoteNotFound,
+        'Anotação não encontrada nesta ficha.',
+      );
+    }
+
+    const podeEditar =
+      user.operationalRole === 'ADMIN' || note.userId === user.userId;
+
+    if (!podeEditar) {
+      throw new BusinessException(
+        403,
+        LEAD_DETAIL_ERROR_CODES.forbidden,
+        'Só o autor da anotação ou um Administrador pode editá-la.',
+      );
+    }
+
+    const content = dto.content?.trim();
+    const title = dto.title?.trim();
+
+    if (!content && !title) {
+      throw new BusinessException(
+        400,
+        'VALIDATION_ERROR',
+        'Informe ao menos `content` ou `title` para editar a anotação.',
+      );
+    }
+
+    const atualizada = await this.prisma.leadTimelineNote.update({
+      where: { id: noteId },
+      data: {
+        ...(content !== undefined ? { content } : {}),
+        ...(title !== undefined ? { title } : {}),
+        // A marca de edição: o `updatedAt` é o que a gaveta mostra como
+        // "editado em DD/MM".
+        updatedAt: new Date(),
+      },
+      include: { user: { select: { id: true, name: true } } },
+    });
+
+    this.logger.log(
+      `Anotação ${noteId} editada por ${user.userId} (lead ${tenantLeadId})`,
+    );
+
+    return toTimelineNoteResponse(atualizada);
+  }
+
+  /**
+   * `PATCH /leads/:id` — o vendedor corrige os dados do próprio lead.
+   *
+   * A edição atravessa as duas camadas do dado: os campos fiscais e de endereço
+   * são do `Lead` **global** (o mesmo cliente pode estar em duas corporações —
+   * ADR-003), enquanto contatos e datas especiais são do **tenant** (dado
+   * pessoal, escopo LGPD).
+   *
+   * Duas travas de escrita:
+   * - **version**: a ficha mudou em outra aba → 409, e o vendedor recarrega.
+   * - **responsável**: só o dono do card (ou o Admin) edita; lead sem dono está
+   *   no Pool e ninguém edita por ele.
+   *
+   * A alteração **não vira nota na linha do tempo** (a timeline é do tenant e
+   * guarda a conversa comercial): fica registrada como evento de sistema no log
+   * de auditoria, com quem editou e o que mudou (ADR-010 / ASM-061).
+   */
+  async updateLead(
+    tenantLeadId: string,
+    user: AuthUser,
+    dto: UpdateLeadDto,
+  ): Promise<LeadDetailResponse> {
+    const row = await this.findDetail(tenantLeadId, user.tenantId);
+    this.assertCanEdit(user, row.assignedUserId);
+
+    if (dto.version !== row.version) {
+      throw new BusinessException(
+        409,
+        'VERSION_CONFLICT',
+        'A ficha deste lead mudou em outra aba. Recarregue para ver a versão mais recente.',
+      );
+    }
+
+    const camposAlterados = this.camposDaEmpresaAlterados(dto.lead);
+
+    await this.prisma.$transaction(async (tx) => {
+      if (dto.lead) {
+        await tx.lead.update({
+          where: { id: row.leadId },
+          data: this.dadosDaEmpresa(dto.lead),
+        });
+      }
+
+      if (dto.contacts) {
+        for (const contato of dto.contacts) {
+          if (contato.id) {
+            await tx.leadContact.updateMany({
+              where: {
+                id: contato.id,
+                tenantId: user.tenantId,
+                leadId: row.leadId,
+              },
+              data: this.dadosDoContato(contato),
+            });
+            continue;
+          }
+
+          await tx.leadContact.create({
+            data: {
+              tenantId: user.tenantId,
+              leadId: row.leadId,
+              ...this.dadosDoContato(contato),
+            },
+          });
+        }
+      }
+
+      if (dto.special_dates) {
+        for (const data of dto.special_dates) {
+          if (data.id) {
+            await tx.leadSpecialDate.updateMany({
+              where: {
+                id: data.id,
+                tenantId: user.tenantId,
+                leadId: row.leadId,
+              },
+              data: this.dadosDaDataEspecial(data),
+            });
+            continue;
+          }
+
+          await tx.leadSpecialDate.create({
+            data: {
+              tenantId: user.tenantId,
+              leadId: row.leadId,
+              ...this.dadosDaDataEspecial(data),
+            },
+          });
+        }
+      }
+
+      await tx.tenantLead.update({
+        where: { id: tenantLeadId, tenantId: user.tenantId },
+        data: { version: { increment: 1 } },
+      });
+    });
+
+    // Evento de sistema: quem editou e o que mudou (não é nota da timeline).
+    if (camposAlterados.length > 0) {
+      this.logger.log(
+        `Lead editado: tenantLead=${tenantLeadId} lead=${row.leadId} por ${user.userId} (${user.operationalRole}) campos=${camposAlterados.join(',')}`,
+      );
+    }
+
+    const updated = await this.findDetail(tenantLeadId, user.tenantId);
+
+    return toLeadDetailResponse(updated);
+  }
+
+  /** Só o responsável pelo card (ou o Admin) edita a ficha. */
+  private assertCanEdit(user: AuthUser, assignedUserId: string | null): void {
+    if (user.operationalRole === 'ADMIN' || assignedUserId === user.userId) {
+      return;
+    }
+
+    throw new BusinessException(
+      403,
+      LEAD_DETAIL_ERROR_CODES.forbidden,
+      'Só o responsável pelo lead ou um Administrador pode editar esta ficha.',
+    );
+  }
+
+  /** Nomes dos campos de empresa efetivamente alterados — alimenta o log. */
+  private camposDaEmpresaAlterados(lead?: UpdateLeadCompanyDto): string[] {
+    if (!lead) {
+      return [];
+    }
+
+    return Object.keys(lead).filter(
+      (campo) => lead[campo as keyof UpdateLeadCompanyDto] !== undefined,
+    );
+  }
+
+  /** Traduz o DTO da empresa para os campos do `Lead` (snake_case → camelCase). */
+  private dadosDaEmpresa(lead: UpdateLeadCompanyDto): Prisma.LeadUpdateInput {
+    const dados: Prisma.LeadUpdateInput = {};
+
+    if (lead.company_name !== undefined) dados.companyName = lead.company_name;
+    if (lead.trade_name !== undefined) dados.tradeName = lead.trade_name;
+    if (lead.primary_cnae !== undefined) dados.primaryCnae = lead.primary_cnae;
+    if (lead.postal_code !== undefined) dados.postalCode = lead.postal_code;
+    if (lead.street !== undefined) dados.street = lead.street;
+    if (lead.number !== undefined) dados.number = lead.number;
+    if (lead.complement !== undefined) dados.complement = lead.complement;
+    if (lead.neighborhood !== undefined) dados.neighborhood = lead.neighborhood;
+    if (lead.city !== undefined) dados.city = lead.city;
+    if (lead.state !== undefined) dados.state = lead.state;
+    if (lead.company_size !== undefined) dados.companySize = lead.company_size;
+    if (lead.capital_social !== undefined) {
+      dados.capitalSocial = new Prisma.Decimal(lead.capital_social);
+    }
+    if (lead.temperature !== undefined) dados.temperature = lead.temperature;
+
+    return dados;
+  }
+
+  private dadosDoContato(
+    contato: UpdateLeadContactDto,
+  ): Omit<
+    Prisma.LeadContactUncheckedCreateWithoutLeadInput,
+    'tenantId' | 'leadId'
+  > {
+    return {
+      name: contato.name,
+      role: contato.role ?? null,
+      phone: contato.phone ?? null,
+      email: contato.email ?? null,
+      isPrimary: contato.is_primary ?? false,
+      isDecisionMaker: contato.is_decision_maker ?? false,
+    };
+  }
+
+  private dadosDaDataEspecial(
+    data: UpdateLeadSpecialDateDto,
+  ): Omit<
+    Prisma.LeadSpecialDateUncheckedCreateWithoutLeadInput,
+    'tenantId' | 'leadId'
+  > {
+    return {
+      dateType: data.date_type,
+      dayMonth: data.day_month,
+      description: data.description ?? null,
+    };
   }
 
   /**

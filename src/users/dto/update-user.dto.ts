@@ -1,6 +1,7 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsEnum,
+  IsHexColor,
   IsIn,
   IsOptional,
   IsString,
@@ -47,11 +48,22 @@ export class UpdateUserDto {
 
   @ApiPropertyOptional({
     enum: EDITABLE_USER_STATUSES,
-    description: 'Situação da conta. Bloqueio é feito por `POST /users/:id/block`.',
+    description:
+      'Situação da conta. Bloqueio é feito por `POST /users/:id/block`.',
   })
   @IsOptional()
   @IsIn(EDITABLE_USER_STATUSES, {
-    message: 'A situação deve ser ACTIVE ou PENDING. Use o bloqueio para suspender.',
+    message:
+      'A situação deve ser ACTIVE ou PENDING. Use o bloqueio para suspender.',
   })
   status?: EditableUserStatus;
+
+  @ApiPropertyOptional({
+    example: '#4f46e5',
+    description:
+      'Cor do colaborador na agenda. Não pode repetir a cor de outra pessoa da corporação.',
+  })
+  @IsOptional()
+  @IsHexColor()
+  color_hex?: string;
 }

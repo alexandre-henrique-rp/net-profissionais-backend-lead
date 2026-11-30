@@ -8,6 +8,7 @@
 export const LEAD_DETAIL_ERROR_CODES = {
   leadNotFound: 'LEAD_NOT_FOUND',
   forbidden: 'FORBIDDEN',
+  timelineNoteNotFound: 'NOTE_NOT_FOUND',
 } as const;
 
 /** Quantas notas a aba de linha do tempo devolve no máximo. */
@@ -29,7 +30,10 @@ export type TimelineNoteTypeInput = (typeof TIMELINE_NOTE_TYPES)[number];
  * Título padrão quando o cliente manda só o texto da interação — o payload de
  * `doc/mvp/05 §3.4-B` (`{ "type": "note", "content": "..." }`) não tem título.
  */
-export const TIMELINE_NOTE_DEFAULT_TITLES: Record<TimelineNoteTypeInput, string> = {
+export const TIMELINE_NOTE_DEFAULT_TITLES: Record<
+  TimelineNoteTypeInput,
+  string
+> = {
   NOTE: 'Nota',
   CALL: 'Ligação',
   MEETING: 'Reunião',

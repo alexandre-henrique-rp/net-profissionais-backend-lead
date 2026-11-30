@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import type { AuthUser } from '../common/auth/auth.types.js';
 import { BusinessException } from '../common/errors/business.exception.js';
@@ -13,6 +14,7 @@ import {
 } from '../generated/prisma/client.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
 import { CreateTimelineNoteDto } from './dto/create-timeline-note.dto.js';
+import { UpdateLeadDto } from './dto/update-lead.dto.js';
 import { TIMELINE_NOTES_LIMIT } from './lead-detail.constants.js';
 import type { LeadDetailRow } from './lead-detail.mapper.js';
 import { LeadDetailService } from './lead-detail.service.js';
@@ -183,12 +185,26 @@ async function expectBusinessError(
 describe('LeadDetailService', () => {
   let prisma: {
     tenantLead: { findFirst: ReturnType<typeof vi.fn> };
+    user: { findFirst: ReturnType<typeof vi.fn> };
+    leadTimelineNote: {
+      findFirst: ReturnType<typeof vi.fn>;
+      update: ReturnType<typeof vi.fn>;
+    };
     $transaction: ReturnType<typeof vi.fn>;
   };
   let tx: {
     leadTimelineNote: { create: ReturnType<typeof vi.fn> };
     tenantLead: { update: ReturnType<typeof vi.fn> };
     stage: { findFirst: ReturnType<typeof vi.fn> };
+    lead: { update: ReturnType<typeof vi.fn> };
+    leadContact: {
+      create: ReturnType<typeof vi.fn>;
+      updateMany: ReturnType<typeof vi.fn>;
+    };
+    leadSpecialDate: {
+      create: ReturnType<typeof vi.fn>;
+      updateMany: ReturnType<typeof vi.fn>;
+    };
   };
   let service: LeadDetailService;
 
@@ -197,9 +213,32 @@ describe('LeadDetailService', () => {
       leadTimelineNote: { create: vi.fn() },
       tenantLead: { update: vi.fn() },
       stage: { findFirst: vi.fn() },
+      lead: { update: vi.fn() },
+      leadContact: { create: vi.fn(), updateMany: vi.fn() },
+      leadSpecialDate: { create: vi.fn(), updateMany: vi.fn() },
     };
     prisma = {
       tenantLead: { findFirst: vi.fn() },
+      user: { findFirst: vi.fn().mockResolvedValue({ name: 'Ana Vendedora' }) },
+      leadTimelineNote: {
+        findFirst: vi.fn(),
+        update: vi
+          .fn()
+          .mockImplementation(
+            async ({ data }: { data: Record<string, unknown> }) => ({
+              id: NOTA_ID,
+              tenantLeadId: TENANT_LEAD_ID,
+              userId: USER_ID,
+              type: LeadTimelineNoteType.CALL,
+              title: 'Ligação',
+              content: 'Cliente pediu a proposta revisada.',
+              createdAt: new Date('2026-10-27T14:30:00.000Z'),
+              updatedAt: new Date('2026-10-29T09:00:00.000Z'),
+              user: { id: USER_ID, name: 'Ana Vendedora' },
+              ...data,
+            }),
+          ),
+      },
       $transaction: vi.fn(),
     };
     prisma.$transaction.mockImplementation(
@@ -273,6 +312,8 @@ describe('LeadDetailService', () => {
           title: 'Ligação',
           content: 'Cliente pediu a proposta revisada.',
           created_at: new Date('2026-10-27T14:30:00.000Z'),
+          updated_at: null,
+          author_name: 'Ana Vendedora',
           user: { id: USER_ID, name: 'Ana Vendedora' },
         },
       ]);
@@ -378,7 +419,10 @@ describe('LeadDetailService', () => {
       prisma.tenantLead.findFirst.mockResolvedValue(null);
 
       await expectBusinessError(
-        service.getDetail(TENANT_LEAD_ID, { ...vendedor, tenantId: OUTRO_TENANT_ID }),
+        service.getDetail(TENANT_LEAD_ID, {
+          ...vendedor,
+          tenantId: OUTRO_TENANT_ID,
+        }),
         404,
         'LEAD_NOT_FOUND',
       );
@@ -406,7 +450,9 @@ describe('LeadDetailService', () => {
         linhaDoLead({ assignedUserId: OUTRO_USUARIO_ID }),
       );
 
-      await expect(service.getDetail(TENANT_LEAD_ID, administrador)).resolves.toMatchObject({
+      await expect(
+        service.getDetail(TENANT_LEAD_ID, administrador),
+      ).resolves.toMatchObject({
         id: TENANT_LEAD_ID,
       });
     });
@@ -416,10 +462,8 @@ describe('LeadDetailService', () => {
 
       await service.getDetail(TENANT_LEAD_ID, vendedor);
 
-      const include = prisma.tenantLead.findFirst.mock.calls[0][0].include as Record<
-        string,
-        unknown
-      >;
+      const include = prisma.tenantLead.findFirst.mock.calls[0][0]
+        .include as Record<string, unknown>;
 
       expect(include.timelineNotes).toEqual({
         orderBy: { createdAt: 'desc' },
@@ -442,12 +486,17 @@ describe('LeadDetailService', () => {
 
       expect(dto.type).toBe('CALL');
 
-      const nota = await service.createTimelineNote(TENANT_LEAD_ID, vendedor, dto);
+      const nota = await service.createTimelineNote(
+        TENANT_LEAD_ID,
+        vendedor,
+        dto,
+      );
 
       expect(tx.leadTimelineNote.create).toHaveBeenCalledWith({
         data: {
           tenantLeadId: TENANT_LEAD_ID,
           userId: USER_ID,
+          authorName: 'Ana Vendedora',
           type: LeadTimelineNoteType.CALL,
           title: 'Ligação',
           content: 'Cliente pediu reenvio da proposta.',
@@ -460,6 +509,8 @@ describe('LeadDetailService', () => {
         title: 'Ligação',
         content: 'Cliente pediu reenvio da proposta.',
         created_at: new Date('2026-10-28T10:00:00.000Z'),
+        updated_at: null,
+        author_name: 'Ana Vendedora',
         user: { id: USER_ID, name: 'Ana Vendedora' },
       });
     });
@@ -468,21 +519,24 @@ describe('LeadDetailService', () => {
       ['note', 'Nota'],
       ['call', 'Ligação'],
       ['meeting', 'Reunião'],
-    ])('usa o título padrão de %s quando o título não é enviado', async (tipo, titulo) => {
-      prepararNota();
-      const dto = plainToInstance(CreateTimelineNoteDto, {
-        type: tipo,
-        content: 'Interação registrada pelo vendedor.',
-      });
+    ])(
+      'usa o título padrão de %s quando o título não é enviado',
+      async (tipo, titulo) => {
+        prepararNota();
+        const dto = plainToInstance(CreateTimelineNoteDto, {
+          type: tipo,
+          content: 'Interação registrada pelo vendedor.',
+        });
 
-      await service.createTimelineNote(TENANT_LEAD_ID, vendedor, dto);
+        await service.createTimelineNote(TENANT_LEAD_ID, vendedor, dto);
 
-      expect(tx.leadTimelineNote.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({ title: titulo }),
-        }),
-      );
-    });
+        expect(tx.leadTimelineNote.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({ title: titulo }),
+          }),
+        );
+      },
+    );
 
     it('grava a nota e atualiza lastContactAt na mesma transação @spec:AC-104', async () => {
       prepararNota();
@@ -565,6 +619,298 @@ describe('LeadDetailService', () => {
     });
   });
 
+  it('congela o nome do autor na nota, para sobreviver à exclusão @spec:AC-253', async () => {
+    prepararNota();
+
+    await service.createTimelineNote(TENANT_LEAD_ID, vendedor, {
+      type: 'NOTE',
+      content: 'Cliente pediu reenvio da proposta.',
+    });
+
+    expect(tx.leadTimelineNote.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          userId: USER_ID,
+          authorName: 'Ana Vendedora',
+        }),
+      }),
+    );
+  });
+
+  describe('PATCH /leads/:id/timeline-notes/:noteId — o autor corrige a anotação', () => {
+    /** Nota como o banco a devolve. */
+    function nota(overrides: Record<string, unknown> = {}) {
+      return {
+        id: NOTA_ID,
+        tenantLeadId: TENANT_LEAD_ID,
+        userId: USER_ID,
+        authorName: 'Ana Vendedora',
+        type: LeadTimelineNoteType.CALL,
+        title: 'Ligação',
+        content: 'Cliente pediu a proposta revisada.',
+        createdAt: new Date('2026-10-27T14:30:00.000Z'),
+        updatedAt: null,
+        user: { id: USER_ID, name: 'Ana Vendedora' },
+        ...overrides,
+      };
+    }
+
+    beforeEach(() => {
+      prisma.tenantLead.findFirst.mockResolvedValue(linhaDoLead());
+      prisma.leadTimelineNote.findFirst.mockResolvedValue(nota());
+    });
+
+    it('o autor edita a própria anotação @spec:AC-274', async () => {
+      const resposta = await service.updateTimelineNote(
+        TENANT_LEAD_ID,
+        NOTA_ID,
+        vendedor,
+        { content: 'Cliente pediu para voltar quinta.' },
+      );
+
+      expect(prisma.leadTimelineNote.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: NOTA_ID },
+          data: expect.objectContaining({
+            content: 'Cliente pediu para voltar quinta.',
+            updatedAt: expect.any(Date),
+          }),
+        }),
+      );
+      expect(resposta.content).toBe('Cliente pediu para voltar quinta.');
+    });
+
+    it('a anotação editada mostra quando foi editada @spec:AC-291', async () => {
+      const resposta = await service.updateTimelineNote(
+        TENANT_LEAD_ID,
+        NOTA_ID,
+        vendedor,
+        { content: 'Texto novo' },
+      );
+
+      expect(resposta.updated_at).toBeInstanceOf(Date);
+    });
+
+    it('recusa a edição de anotação alheia @spec:AC-275', async () => {
+      prisma.leadTimelineNote.findFirst.mockResolvedValue(
+        nota({ userId: OUTRO_USUARIO_ID }),
+      );
+
+      await expectBusinessError(
+        service.updateTimelineNote(TENANT_LEAD_ID, NOTA_ID, vendedor, {
+          content: 'Não é minha nota',
+        }),
+        403,
+        'FORBIDDEN',
+      );
+
+      expect(prisma.leadTimelineNote.update).not.toHaveBeenCalled();
+    });
+
+    it('permite que o Administrador edite anotação de outra pessoa @spec:AC-276', async () => {
+      prisma.leadTimelineNote.findFirst.mockResolvedValue(
+        nota({ userId: OUTRO_USUARIO_ID }),
+      );
+
+      await service.updateTimelineNote(TENANT_LEAD_ID, NOTA_ID, administrador, {
+        content: 'Corrigido pela administração',
+      });
+
+      expect(prisma.leadTimelineNote.update).toHaveBeenCalled();
+    });
+
+    it('a edição não mexe no controle de lead parado @spec:AC-277', async () => {
+      await service.updateTimelineNote(TENANT_LEAD_ID, NOTA_ID, vendedor, {
+        content: 'Texto corrigido',
+      });
+
+      // `lastContactAt` só muda quando uma nota é **criada**: corrigir o texto
+      // de uma anotação antiga não pode "renovar" o alerta de lead parado.
+      expect(tx.tenantLead.update).not.toHaveBeenCalled();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('responde 404 quando a anotação não existe na ficha @spec:AC-275', async () => {
+      prisma.leadTimelineNote.findFirst.mockResolvedValue(null);
+
+      await expectBusinessError(
+        service.updateTimelineNote(TENANT_LEAD_ID, NOTA_ID, vendedor, {
+          content: 'Texto',
+        }),
+        404,
+        'NOTE_NOT_FOUND',
+      );
+    });
+  });
+
+  describe('PATCH /leads/:id — o vendedor edita os dados do lead', () => {
+    /** Versão atual da ficha do vendedor (a linha de base do `version`). */
+    const VERSAO_ATUAL = 3;
+
+    /** Prepara os mocks do caminho de edição (duas leituras: antes e depois). */
+    function prepararEdicao(linha: LeadDetailRow = linhaDoLead()): void {
+      prisma.tenantLead.findFirst
+        .mockResolvedValueOnce(linha)
+        .mockResolvedValueOnce(linhaDoLead({ version: VERSAO_ATUAL + 1 }));
+      tx.lead.update.mockResolvedValue({});
+      tx.leadContact.create.mockResolvedValue({});
+      tx.leadContact.updateMany.mockResolvedValue({ count: 1 });
+      tx.leadSpecialDate.create.mockResolvedValue({});
+      tx.leadSpecialDate.updateMany.mockResolvedValue({ count: 1 });
+      tx.tenantLead.update.mockResolvedValue({});
+    }
+
+    it('grava os campos da empresa e devolve a ficha atualizada @spec:AC-246', async () => {
+      prepararEdicao();
+
+      const dto = plainToInstance(UpdateLeadDto, {
+        version: VERSAO_ATUAL,
+        lead: {
+          company_name: 'Solar Villa Comércio LTDA',
+          trade_name: 'Villa Material',
+          city: 'São Paulo',
+          state: 'SP',
+          company_size: 'EPP',
+          capital_social: 250000,
+          temperature: 'QUENTE',
+        },
+      });
+
+      const detalhe = await service.updateLead(TENANT_LEAD_ID, vendedor, dto);
+
+      expect(tx.lead.update).toHaveBeenCalledWith({
+        where: { id: LEAD_ID },
+        data: {
+          companyName: 'Solar Villa Comércio LTDA',
+          tradeName: 'Villa Material',
+          city: 'São Paulo',
+          state: 'SP',
+          companySize: 'EPP',
+          capitalSocial: new Prisma.Decimal(250000),
+          temperature: 'QUENTE',
+        },
+      });
+      expect(detalhe.version).toBe(VERSAO_ATUAL + 1);
+    });
+
+    it('cria contato novo e atualiza o existente, sempre no tenant da sessão @spec:AC-246', async () => {
+      prepararEdicao();
+
+      const dto = plainToInstance(UpdateLeadDto, {
+        version: VERSAO_ATUAL,
+        contacts: [
+          {
+            id: CONTATO_ID,
+            name: 'Marcos Dias',
+            phone: '(11) 98888-7777',
+            is_primary: true,
+          },
+          { name: 'Recepção', phone: '1133334444' },
+        ],
+      });
+
+      await service.updateLead(TENANT_LEAD_ID, vendedor, dto);
+
+      expect(tx.leadContact.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: CONTATO_ID, tenantId: TENANT_ID, leadId: LEAD_ID },
+        }),
+      );
+      expect(tx.leadContact.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          tenantId: TENANT_ID,
+          leadId: LEAD_ID,
+          name: 'Recepção',
+        }),
+      });
+    });
+
+    it('recusa edição por outro vendedor e por lead sem responsável @spec:AC-247', async () => {
+      prepararEdicao(linhaDoLead({ assignedUserId: OUTRO_USUARIO_ID }));
+      const dto = plainToInstance(UpdateLeadDto, { version: VERSAO_ATUAL });
+
+      await expectBusinessError(
+        service.updateLead(TENANT_LEAD_ID, vendedor, dto),
+        403,
+        'FORBIDDEN',
+      );
+      expect(tx.lead.update).not.toHaveBeenCalled();
+    });
+
+    it('recusa edição de lead do Pool, que não tem responsável @spec:AC-247', async () => {
+      prepararEdicao(linhaDoLead({ assignedUserId: null }));
+      const dto = plainToInstance(UpdateLeadDto, { version: VERSAO_ATUAL });
+
+      await expectBusinessError(
+        service.updateLead(TENANT_LEAD_ID, vendedor, dto),
+        403,
+        'FORBIDDEN',
+      );
+    });
+
+    it('permite que o administrador edite qualquer lead do tenant @spec:AC-247', async () => {
+      prepararEdicao(linhaDoLead({ assignedUserId: OUTRO_USUARIO_ID }));
+      const dto = plainToInstance(UpdateLeadDto, {
+        version: VERSAO_ATUAL,
+        lead: { company_name: 'Corrigido pelo admin' },
+      });
+
+      await service.updateLead(TENANT_LEAD_ID, administrador, dto);
+
+      expect(tx.lead.update).toHaveBeenCalled();
+    });
+
+    it('recusa a edição quando a ficha mudou em outra aba @spec:AC-250', async () => {
+      prepararEdicao();
+      const dto = plainToInstance(UpdateLeadDto, { version: VERSAO_ATUAL - 1 });
+
+      await expectBusinessError(
+        service.updateLead(TENANT_LEAD_ID, vendedor, dto),
+        409,
+        'VERSION_CONFLICT',
+      );
+      expect(tx.lead.update).not.toHaveBeenCalled();
+    });
+
+    it('não vira nota na linha do tempo: a edição é evento de sistema @spec:AC-250', async () => {
+      const log = vi
+        .spyOn(Logger.prototype, 'log')
+        .mockImplementation(() => undefined);
+      prepararEdicao();
+
+      const dto = plainToInstance(UpdateLeadDto, {
+        version: VERSAO_ATUAL,
+        lead: { company_name: 'Solar Villa Comércio LTDA' },
+      });
+
+      await service.updateLead(TENANT_LEAD_ID, vendedor, dto);
+
+      expect(tx.leadTimelineNote.create).not.toHaveBeenCalled();
+      expect(log).toHaveBeenCalledWith(
+        expect.stringContaining(`por ${USER_ID}`),
+      );
+      log.mockRestore();
+    });
+
+    it('mantém o documento do lead intacto @spec:AC-250', async () => {
+      prepararEdicao();
+
+      const dto = plainToInstance(UpdateLeadDto, {
+        version: VERSAO_ATUAL,
+        lead: { company_name: 'Solar Villa Comércio LTDA' },
+      });
+
+      await service.updateLead(TENANT_LEAD_ID, vendedor, dto);
+
+      const [chamada] = tx.lead.update.mock.calls[0] as [
+        { where: { id: string }; data: Record<string, unknown> },
+      ];
+      expect(chamada.where).toEqual({ id: LEAD_ID });
+      expect(chamada.data).not.toHaveProperty('cnpj');
+      expect(chamada.data).not.toHaveProperty('cpf');
+    });
+  });
+
   describe('POST /leads/:id/unlink', () => {
     it.each([TenantLeadStatus.AVAILABLE, TenantLeadStatus.RETURNED_TO_POOL])(
       'responde 409 CONFLICT para lead já no Pool (status %s)',
@@ -628,7 +974,9 @@ describe('LeadDetailService', () => {
         });
 
         // `claimedAt` é a base da cota diária de captação: devolver não apaga.
-        expect(tx.tenantLead.update.mock.calls[0][0].data).not.toHaveProperty('claimedAt');
+        expect(tx.tenantLead.update.mock.calls[0][0].data).not.toHaveProperty(
+          'claimedAt',
+        );
 
         // A devolução fica registrada na timeline com o motivo do vendedor.
         expect(tx.leadTimelineNote.create).toHaveBeenCalledWith({
@@ -653,7 +1001,10 @@ describe('LeadDetailService', () => {
       prisma.tenantLead.findFirst
         .mockResolvedValueOnce(linhaDoLead())
         .mockResolvedValueOnce(
-          linhaDoLead({ status: TenantLeadStatus.RETURNED_TO_POOL, assignedUserId: null }),
+          linhaDoLead({
+            status: TenantLeadStatus.RETURNED_TO_POOL,
+            assignedUserId: null,
+          }),
         );
       tx.stage.findFirst.mockResolvedValue({ id: PRIMEIRA_ETAPA_ID });
       tx.tenantLead.update.mockResolvedValue({});
@@ -686,15 +1037,22 @@ describe('LeadDetailService', () => {
 
     it('permite que o Administrador devolva lead de outro vendedor', async () => {
       prisma.tenantLead.findFirst
-        .mockResolvedValueOnce(linhaDoLead({ assignedUserId: OUTRO_USUARIO_ID }))
         .mockResolvedValueOnce(
-          linhaDoLead({ status: TenantLeadStatus.RETURNED_TO_POOL, assignedUserId: null }),
+          linhaDoLead({ assignedUserId: OUTRO_USUARIO_ID }),
+        )
+        .mockResolvedValueOnce(
+          linhaDoLead({
+            status: TenantLeadStatus.RETURNED_TO_POOL,
+            assignedUserId: null,
+          }),
         );
       tx.stage.findFirst.mockResolvedValue({ id: PRIMEIRA_ETAPA_ID });
       tx.tenantLead.update.mockResolvedValue({});
       tx.leadTimelineNote.create.mockResolvedValue({ id: 'nota-devolucao' });
 
-      await expect(service.unlink(TENANT_LEAD_ID, administrador, {})).resolves.toMatchObject({
+      await expect(
+        service.unlink(TENANT_LEAD_ID, administrador, {}),
+      ).resolves.toMatchObject({
         status: TenantLeadStatus.RETURNED_TO_POOL,
       });
     });

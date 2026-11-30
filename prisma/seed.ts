@@ -65,7 +65,15 @@ export async function main(prisma: PrismaClient): Promise<void> {
   for (const [index, stage] of SEED_STAGES.entries()) {
     await prisma.stage.upsert({
       where: { tenantId_code: { tenantId: tenant.id, code: stage.code } },
-      update: { name: stage.name, position: index + 1, colorHex: stage.colorHex },
+      update: {
+        name: stage.name,
+        position: index + 1,
+        colorHex: stage.colorHex,
+        // As colunas do seed são as **canônicas** do padrão (ADR-005): o
+        // `canonicalCode` delas é o próprio `code` e é nelas que as colunas
+        // pessoais dos vendedores se ancoram.
+        canonicalCode: stage.code,
+      },
       create: {
         tenantId: tenant.id,
         name: stage.name,
@@ -73,6 +81,8 @@ export async function main(prisma: PrismaClient): Promise<void> {
         position: index + 1,
         colorHex: stage.colorHex,
         isLostStage: stage.code === '7_perdido',
+        ownerId: null,
+        canonicalCode: stage.code,
       },
     });
   }

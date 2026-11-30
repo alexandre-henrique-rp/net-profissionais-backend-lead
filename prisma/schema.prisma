@@ -126,6 +126,9 @@ model Tenant {
   users        User[]
   stages       Stage[]
   leads        TenantLead[]
+  agendaEvents AgendaEvent[]
+  notifications Notification[]
+  leadTasks    LeadTask[]
   contacts     LeadContact[]
   specialDates LeadSpecialDate[]
 }
@@ -141,12 +144,19 @@ model User {
   status          UserStatus      @default(PENDING)
   inviteToken     String?         @unique
   inviteExpiresAt DateTime?
+  /// Cor do colaborador na agenda e nos eventos que ele cria (ADR-007).
+  /// Vem de uma paleta fixa e nunca repete entre pessoas do mesmo tenant.
+  colorHex        String?         @db.VarChar(7)
   lastLoginAt     DateTime?
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
 
   tenant        Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   assignedLeads TenantLead[]       @relation("AssignedLeads")
+  personalStages Stage[]
+  agendaEvents   AgendaEvent[]
+  notifications Notification[]
+  leadTasks      LeadTask[]
   createdLeads  TenantLead[]       @relation("CreatedLeads")
   timelineNotes LeadTimelineNote[]
 
@@ -158,19 +168,109 @@ model Stage {
   id          String   @id @default(uuid()) @db.Uuid
   tenantId    String   @db.Uuid
   name        String
-  code        String
+  code        String   @db.VarChar(50)
   position    Int
   colorHex    String   @db.VarChar(7)
   isLostStage Boolean  @default(false)
+  /// Dono da coluna. `null` = coluna **canônica** (o padrão da corporação);
+  /// preenchido = coluna pessoal do vendedor (ADR-005).
+  ownerId     String?  @db.Uuid
+  /// Código da coluna canônica à qual esta coluna pessoal está ancorada.
+  /// `null` = coluna pessoal sem âncora (organização própria do vendedor).
+  canonicalCode String? @db.VarChar(50)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
   tenant Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  owner  User?        @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   leads  TenantLead[]
 
   @@unique([tenantId, code])
   @@index([tenantId, position])
+  @@index([tenantId, ownerId, position])
 }
+
+/// Evento da agenda compartilhada do time (ADR-007).
+///
+/// O instante é gravado em **UTC** e exibido em America/Sao_Paulo — o fuso do
+/// produto é fixo. A cor do evento é a do dono (`owner.colorHex`), então ela
+/// não é duplicada aqui.
+model AgendaEvent {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @db.Uuid
+  /// Dono do evento: quem criou e quem pode editar.
+  ownerUserId  String   @db.Uuid
+  /// Lead opcional ao qual o evento se refere.
+  tenantLeadId String?  @db.Uuid
+  title        String
+  description  String?
+  location     String?
+  startsAt     DateTime
+  endsAt       DateTime
+  /// Início do evento para o qual o lembrete de 30 min já disparou (dedup).
+  reminded30StartsAt DateTime?
+  /// Início do evento para o qual o lembrete de 5 min já disparou (dedup).
+  reminded5StartsAt  DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  owner     User       @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  tenantLead TenantLead? @relation(fields: [tenantLeadId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, startsAt])
+  @@index([ownerUserId, startsAt])
+  @@index([tenantLeadId])
+}
+
+/// Notificação do sino (Módulo 07).
+///
+/// A notificação é **pessoal**: `userId` é quem recebe. Os alertas de lead são
+/// privados de quem criou a tarefa (ADR-010).
+model Notification {
+  id        String    @id @default(uuid()) @db.Uuid
+  tenantId  String    @db.Uuid
+  userId    String    @db.Uuid
+  type      String    @db.VarChar(40)
+  title     String
+  body      String?
+  link      String?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, userId, createdAt])
+  @@index([userId, readAt])
+}
+
+/// Alerta (tarefa) do vendedor sobre um lead.
+///
+/// **Não é evento de agenda**: é uma lista de lembretes que vive na ficha do
+/// lead e vira notificação quando o prazo vence.
+model LeadTask {
+  id           String    @id @default(uuid()) @db.Uuid
+  tenantId     String    @db.Uuid
+  tenantLeadId String    @db.Uuid
+  /// Criador — o alerta é privado dele.
+  userId       String    @db.Uuid
+  title        String
+  dueAt        DateTime
+  doneAt       DateTime?
+  /// Instante em que a notificação de vencimento já foi enviada (dedup).
+  notifiedAt   DateTime?
+  createdAt    DateTime  @default(now())
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenantLead TenantLead @relation(fields: [tenantLeadId], references: [id], onDelete: Cascade)
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, userId, dueAt])
+  @@index([tenantLeadId])
+}
+
+/// Evento da agenda compartilhada (Módulo 07).
 
 /// Identidade única do cliente — independente da corporação que o atende.
 /// O documento (CNPJ/CPF) identifica a pessoa/empresa de forma global, por isso é
@@ -235,6 +335,8 @@ model TenantLead {
   assignedUser  User?              @relation("AssignedLeads", fields: [assignedUserId], references: [id], onDelete: SetNull)
   creatorUser   User?              @relation("CreatedLeads", fields: [creatorUserId], references: [id], onDelete: SetNull)
   timelineNotes LeadTimelineNote[]
+  agendaEvents  AgendaEvent[]
+  leadTasks     LeadTask[]
 
   @@unique([tenantId, leadId])
   @@index([tenantId, status])
@@ -288,14 +390,20 @@ model LeadSpecialDate {
 model LeadTimelineNote {
   id           String               @id @default(uuid()) @db.Uuid
   tenantLeadId String               @db.Uuid
-  userId       String               @db.Uuid
+  /// Autor da nota. Anulável porque a exclusão de um colaborador **não pode
+  /// apagar a conversa comercial** que ele registrou nos leads (ADR-004).
+  userId       String?              @db.Uuid
+  /// Nome do autor no momento da escrita — sobrevive à exclusão do usuário e
+  /// é o que a gaveta exibe quando o autor não existe mais.
+  authorName   String?
   type         LeadTimelineNoteType @default(NOTE)
   title        String
   content      String?
   createdAt    DateTime             @default(now())
+  updatedAt    DateTime?
 
   tenantLead TenantLead @relation(fields: [tenantLeadId], references: [id], onDelete: Cascade)
-  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user       User?      @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@index([tenantLeadId, createdAt])
 }

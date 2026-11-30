@@ -13,6 +13,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { MailService } from '../mail/mail.service.js';
 import { INVITE_TTL_HOURS, normalizeEmail } from '../auth/auth.service.js';
 import type { BlockUserDto } from './dto/block-user.dto.js';
+import type { DeleteUserDto } from './dto/delete-user.dto.js';
 import type { InviteUserDto } from './dto/invite-user.dto.js';
 import type { ListUsersQueryDto } from './dto/list-users.dto.js';
 import type { UpdateUserDto } from './dto/update-user.dto.js';
@@ -62,6 +63,17 @@ export interface ResendInviteResult {
   message: string;
 }
 
+/** Resultado da exclusão definitiva do colaborador (T6). */
+export interface DeleteUserResult {
+  deleted: true;
+  user_id: string;
+  /** Leads que estavam com o colaborador e foram para o substituto. */
+  reassigned_leads: number;
+  /** Leads que ele criou e estavam sem dono — voltaram ao Pool. */
+  returned_to_pool: number;
+  message: string;
+}
+
 /** Resposta do bloqueio destrutivo (Modal 02). */
 export interface BlockResult {
   blocked: true;
@@ -87,10 +99,7 @@ function sanitizeSearchTerm(term: string): string {
 }
 
 /** A pessoa é administradora em qualquer um dos dois eixos do RBAC. */
-function isAdmin(user: {
-  role: string;
-  operationalRole: string;
-}): boolean {
+function isAdmin(user: { role: string; operationalRole: string }): boolean {
   return user.role === 'ADMIN' || user.operationalRole === 'ADMIN';
 }
 
@@ -256,7 +265,8 @@ export class UsersService {
     // O snapshot da sessão (`sess:<id>`) congela role/operationalRole por até
     // 8h; comparar com o banco evita derrubar sessão sem motivo.
     const rolesChanged =
-      nextRole !== target.role || nextOperationalRole !== target.operationalRole;
+      nextRole !== target.role ||
+      nextOperationalRole !== target.operationalRole;
 
     const wasAdmin = isAdmin(target);
     const staysAdmin = nextRole === 'ADMIN' || nextOperationalRole === 'ADMIN';
@@ -265,6 +275,27 @@ export class UsersService {
     // equipe, plano e integrações.
     if (wasAdmin && (!staysAdmin || nextStatus !== 'ACTIVE')) {
       await this.assertAnotherActiveAdmin(tenantId, target.id);
+    }
+
+    // A cor do colaborador não pode repetir na corporação: duas pessoas com a
+    // mesma cor tornam a agenda ambígua (ADR-010).
+    if (dto.color_hex) {
+      const emUso = await this.prisma.user.findFirst({
+        where: {
+          tenantId,
+          colorHex: dto.color_hex,
+          id: { not: target.id },
+        },
+        select: { id: true },
+      });
+
+      if (emUso) {
+        throw new BusinessException(
+          409,
+          'COLOR_ALREADY_IN_USE',
+          'Esta cor já é usada por outra pessoa da corporação. Escolha outra.',
+        );
+      }
     }
 
     // Só o convite grava senha. Ativar uma conta sem hash a deixaria ACTIVE e
@@ -315,6 +346,141 @@ export class UsersService {
     }
 
     return updated;
+  }
+
+  /**
+   * `DELETE /users/:id` — exclusão definitiva do colaborador (T6).
+   *
+   * Diferente do bloqueio, o registro **desaparece**. Por isso o histórico
+   * comercial não pode morrer junto: a nota da linha do tempo fica sem autor
+   * (`userId` anulável) mas carrega o nome congelado em `authorName` (ADR-004).
+   *
+   * Regras:
+   * - só o Administrador exclui (o controller inteiro já é `@Roles('ADMIN')`);
+   * - ninguém exclui a si mesmo;
+   * - a corporação não pode ficar sem Administrador;
+   * - quem tem lead atribuído precisa de um substituto — o corpo é opcional
+   *   só quando não há lead a transferir (ADR-010);
+   * - os leads que ele criou e estavam **sem dono** voltam ao Pool; os que já
+   *   têm outro responsável são mantidos (ADR-010).
+   */
+  async delete(
+    id: string,
+    dto: DeleteUserDto,
+    tenantId: string,
+    actor: AuthUser,
+  ): Promise<DeleteUserResult> {
+    const target = await this.findTarget(id, tenantId);
+
+    if (target.id === actor.userId) {
+      throw new BusinessException(
+        422,
+        'CANNOT_DELETE_SELF',
+        'Você não pode excluir a própria conta.',
+      );
+    }
+
+    if (isAdmin(target)) {
+      await this.assertAnotherActiveAdmin(tenantId, target.id);
+    }
+
+    const leadsAtribuidos = await this.prisma.tenantLead.count({
+      where: { tenantId, assignedUserId: target.id },
+    });
+
+    let receiver: { id: string; name: string } | null = null;
+
+    if (leadsAtribuidos > 0) {
+      if (!dto.reassign_to_user_id) {
+        throw new BusinessException(
+          422,
+          'SUBSTITUTE_REQUIRED',
+          'Escolha quem assume os leads do colaborador antes de excluí-lo.',
+        );
+      }
+
+      receiver = await this.prisma.user.findFirst({
+        where: {
+          id: dto.reassign_to_user_id,
+          tenantId,
+          status: 'ACTIVE',
+        },
+        select: { id: true, name: true },
+      });
+
+      if (!receiver || receiver.id === target.id) {
+        throw new BusinessException(
+          404,
+          'USER_NOT_FOUND',
+          'O colaborador escolhido para assumir os leads não existe ou não está ativo.',
+        );
+      }
+    }
+
+    const { reassigned, returned } = await this.prisma.$transaction(
+      async (tx) => {
+        let moved = 0;
+
+        if (receiver) {
+          const resultado = await tx.tenantLead.updateMany({
+            where: { tenantId, assignedUserId: target.id },
+            data: {
+              assignedUserId: receiver.id,
+              version: { increment: 1 },
+            },
+          });
+          moved = resultado.count;
+        }
+
+        // Leads que ele criou e que seguem sem dono voltam ao Pool.
+        const firstStage = await tx.stage.findFirst({
+          where: { tenantId },
+          orderBy: { position: 'asc' },
+          select: { id: true },
+        });
+
+        let devolvidos = 0;
+
+        if (firstStage) {
+          const resultado = await tx.tenantLead.updateMany({
+            where: { tenantId, creatorUserId: target.id, assignedUserId: null },
+            data: {
+              status: 'RETURNED_TO_POOL',
+              stageId: firstStage.id,
+              lossReasonCode: null,
+              lossReasonNotes: null,
+              version: { increment: 1 },
+            },
+          });
+          devolvidos = resultado.count;
+        }
+
+        // As notas do autor sobrevivem: `userId` vira nulo e o nome fica em
+        // `authorName` (a migration congela o que já estava escrito).
+        await tx.user.delete({ where: { id: target.id } });
+
+        return { reassigned: moved, returned: devolvidos };
+      },
+    );
+
+    // A sessão morre junto: quem estava logado perde o acesso na hora.
+    await this.sessionService.destroyAllForUser(target.id);
+
+    const destino = receiver ? ` para ${receiver.name}` : '';
+
+    return {
+      deleted: true,
+      user_id: target.id,
+      reassigned_leads: reassigned,
+      returned_to_pool: returned,
+      message:
+        `${target.name} foi excluído(a). ` +
+        (reassigned > 0
+          ? `${reassigned} leads foram transferidos${destino}. `
+          : '') +
+        (returned > 0 ? `${returned} leads voltaram ao Pool. ` : '') +
+        'O histórico da linha do tempo foi preservado.',
+    };
   }
 
   /**

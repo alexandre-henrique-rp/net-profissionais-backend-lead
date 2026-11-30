@@ -60,12 +60,16 @@ describe('UsersService', () => {
       update: ReturnType<typeof vi.fn>;
     };
     tenant: { findUnique: ReturnType<typeof vi.fn> };
-    tenantLead: { updateMany: ReturnType<typeof vi.fn> };
+    tenantLead: {
+      updateMany: ReturnType<typeof vi.fn>;
+      count: ReturnType<typeof vi.fn>;
+    };
     $transaction: ReturnType<typeof vi.fn>;
   };
   let tx: {
     tenantLead: { updateMany: ReturnType<typeof vi.fn> };
-    user: { update: ReturnType<typeof vi.fn> };
+    user: { update: ReturnType<typeof vi.fn>; delete: ReturnType<typeof vi.fn> };
+    stage: { findFirst: ReturnType<typeof vi.fn> };
   };
   let sessionService: {
     destroyAllForUser: ReturnType<typeof vi.fn>;
@@ -76,7 +80,8 @@ describe('UsersService', () => {
   beforeEach(() => {
     tx = {
       tenantLead: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
-      user: { update: vi.fn().mockResolvedValue({}) },
+      user: { update: vi.fn().mockResolvedValue({}), delete: vi.fn().mockResolvedValue({}) },
+      stage: { findFirst: vi.fn().mockResolvedValue({ id: 'stage-1' }) },
     };
 
     prisma = {
@@ -88,7 +93,10 @@ describe('UsersService', () => {
         update: vi.fn(),
       },
       tenant: { findUnique: vi.fn().mockResolvedValue(null) },
-      tenantLead: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      tenantLead: {
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+        count: vi.fn().mockResolvedValue(0),
+      },
       $transaction: vi.fn(async (callback: (client: typeof tx) => unknown) =>
         callback(tx),
       ),
@@ -403,6 +411,120 @@ describe('UsersService', () => {
 
       expect(result.resent).toBe(true);
       expect(prisma.user.update).toHaveBeenCalled();
+    });
+  });
+
+
+  describe('delete', () => {
+    /** Alvo padrão com nome para a mensagem de retorno. */
+    function alvoExclusao(overrides: Partial<Target> = {}) {
+      prisma.user.findFirst.mockResolvedValue({
+        id: TARGET_ID,
+        name: 'Maria Souza',
+        email: 'maria@eletrominas.com.br',
+        role: 'USUARIO',
+        operationalRole: 'VENDEDOR',
+        status: 'ACTIVE',
+        ...overrides,
+      } as unknown as Target);
+    }
+
+    it('exclui o colaborador, transfere os leads e devolve ao Pool os que ele criou sem dono @spec:AC-252', async () => {
+      alvoExclusao();
+      prisma.tenantLead.count.mockResolvedValue(7);
+      prisma.user.findFirst.mockImplementation(
+        async ({ where }: { where: { id: string; status?: string } }) =>
+          where.id === 'outro-id'
+            ? ({ id: 'outro-id', name: 'Vitor Almeida' } as unknown as Target)
+            : ({
+                id: TARGET_ID,
+                name: 'Maria Souza',
+                email: 'maria@eletrominas.com.br',
+                role: 'USUARIO',
+                operationalRole: 'VENDEDOR',
+                status: 'ACTIVE',
+              } as unknown as Target),
+      );
+      tx.tenantLead.updateMany.mockResolvedValue({ count: 7 });
+
+      const resultado = await service.delete(
+        TARGET_ID,
+        { reassign_to_user_id: 'outro-id' },
+        TENANT_ID,
+        ACTOR,
+      );
+
+      expect(tx.user.delete).toHaveBeenCalledWith({ where: { id: TARGET_ID } });
+      expect(tx.tenantLead.updateMany).toHaveBeenCalledWith({
+        where: { tenantId: TENANT_ID, assignedUserId: TARGET_ID },
+        data: { assignedUserId: 'outro-id', version: { increment: 1 } },
+      });
+      expect(tx.tenantLead.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { tenantId: TENANT_ID, creatorUserId: TARGET_ID, assignedUserId: null },
+        }),
+      );
+      expect(resultado.deleted).toBe(true);
+      expect(resultado.reassigned_leads).toBe(7);
+      expect(sessionService.destroyAllForUser).toHaveBeenCalledWith(TARGET_ID);
+    });
+
+    it('recusa a exclusão de si mesmo @spec:AC-254', async () => {
+      alvoExclusao();
+
+      const error = await catchBusinessError(
+        service.delete(TARGET_ID, {}, TENANT_ID, { ...ACTOR, userId: TARGET_ID }),
+      );
+
+      expect(error.getStatus()).toBe(422);
+      expect(error.code).toBe('CANNOT_DELETE_SELF');
+      expect(tx.user.delete).not.toHaveBeenCalled();
+    });
+
+    it('recusa a exclusão do último administrador @spec:AC-254', async () => {
+      alvoExclusao({ role: 'ADMIN', operationalRole: 'ADMIN' });
+      prisma.user.count.mockResolvedValue(0);
+
+      const error = await catchBusinessError(
+        service.delete(TARGET_ID, {}, TENANT_ID, ACTOR),
+      );
+
+      expect(error.getStatus()).toBe(422);
+      expect(error.code).toBe('LAST_ADMIN');
+      expect(tx.user.delete).not.toHaveBeenCalled();
+    });
+
+    it('recusa a exclusão sem substituto quando há lead atribuído @spec:AC-281', async () => {
+      alvoExclusao();
+      prisma.tenantLead.count.mockResolvedValue(3);
+
+      const error = await catchBusinessError(
+        service.delete(TARGET_ID, {}, TENANT_ID, ACTOR),
+      );
+
+      expect(error.getStatus()).toBe(422);
+      expect(error.code).toBe('SUBSTITUTE_REQUIRED');
+      expect(tx.user.delete).not.toHaveBeenCalled();
+    });
+
+    it('aceita corpo vazio quando o colaborador não tem lead atribuído @spec:AC-281', async () => {
+      alvoExclusao();
+      prisma.tenantLead.count.mockResolvedValue(0);
+
+      const resultado = await service.delete(TARGET_ID, {}, TENANT_ID, ACTOR);
+
+      expect(resultado.deleted).toBe(true);
+      expect(resultado.reassigned_leads).toBe(0);
+      expect(tx.user.delete).toHaveBeenCalled();
+    });
+
+    it('derruba a sessão do colaborador excluído @spec:AC-252', async () => {
+      alvoExclusao();
+      prisma.tenantLead.count.mockResolvedValue(0);
+
+      await service.delete(TARGET_ID, {}, TENANT_ID, ACTOR);
+
+      expect(sessionService.destroyAllForUser).toHaveBeenCalledWith(TARGET_ID);
     });
   });
 

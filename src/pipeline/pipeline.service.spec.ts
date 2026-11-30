@@ -13,6 +13,7 @@ import { CommercialTermsDto } from './dto/commercial-terms.dto.js';
 import { MoveStageDto } from './dto/move-stage.dto.js';
 import { PipelineEventsService, type PipelineLeadMovedEvent } from './pipeline-events.service.js';
 import { PipelineService } from './pipeline.service.js';
+import type { StagesService } from '../stages/stages.service.js';
 
 const TENANT_ID = '11111111-1111-4111-8111-111111111111';
 const OTHER_TENANT_ID = '99999999-9999-4999-8999-999999999999';
@@ -219,6 +220,7 @@ describe('PipelineService', () => {
   let prisma: ReturnType<typeof createPrismaDouble>['prisma'];
   let tx: ReturnType<typeof createPrismaDouble>['tx'];
   let events: PipelineEventsService;
+  let stages: StagesService;
   let emitSpy: ReturnType<typeof vi.spyOn>;
   let service: PipelineService;
 
@@ -226,7 +228,14 @@ describe('PipelineService', () => {
     ({ prisma, tx } = createPrismaDouble());
     events = new PipelineEventsService();
     emitSpy = vi.spyOn(events, 'emit');
-    service = new PipelineService(prisma as unknown as PrismaService, events);
+    stages = {
+      ensurePersonalBoard: vi.fn().mockResolvedValue([]),
+    } as unknown as StagesService;
+    service = new PipelineService(
+      prisma as unknown as PrismaService,
+      events,
+      stages,
+    );
 
     prisma.tenantLead.findFirst.mockResolvedValue(currentLead());
     prisma.stage.findFirst.mockResolvedValue(STAGE_PROPOSAL);
@@ -247,6 +256,57 @@ describe('PipelineService', () => {
   }
 
   describe('getPipeline', () => {
+    it('agrupa pela etapa do padrão o card que está numa coluna pessoal @spec:AC-261', async () => {
+      prisma.stage.findMany.mockResolvedValue([STAGE_PROPOSAL]);
+      prisma.tenantLead.findMany.mockResolvedValue([
+        pipelineRow({
+          stageId: 'coluna-pessoal-1',
+          stage: {
+            id: 'coluna-pessoal-1',
+            code: '4_proposta@222222222222',
+            ownerId: USER_ID,
+            canonicalCode: '4_proposta',
+          },
+        }),
+      ]);
+
+      const resultado = await service.getPipeline(adminUser, {});
+
+      const colunaProposta = resultado.stages.find(
+        (group) => group.stage.code === '4_proposta',
+      );
+
+      expect(colunaProposta?.cards).toHaveLength(1);
+      expect(colunaProposta?.count).toBe(1);
+      expect(
+        resultado.stages.find((group) => group.stage.id === 'outras-coletas'),
+      ).toBeUndefined();
+    });
+
+    it('joga numa coluna própria o card de coluna pessoal sem âncora @spec:AC-261', async () => {
+      prisma.stage.findMany.mockResolvedValue([STAGE_PROPOSAL]);
+      prisma.tenantLead.findMany.mockResolvedValue([
+        pipelineRow({
+          stageId: 'coluna-pessoal-2',
+          stage: {
+            id: 'coluna-pessoal-2',
+            code: 'MINHAS_ANOTACOES@222222222222',
+            ownerId: USER_ID,
+            canonicalCode: null,
+          },
+        }),
+      ]);
+
+      const resultado = await service.getPipeline(adminUser, {});
+
+      const outras = resultado.stages.find(
+        (group) => group.stage.id === 'outras-coletas',
+      );
+
+      expect(outras?.cards).toHaveLength(1);
+      expect(outras?.stage.name).toBe('Outras coletas');
+    });
+
     it('devolve todas as etapas do tenant, inclusive vazias, ordenadas por position @spec:AC-084', async () => {
       prisma.stage.findMany.mockResolvedValue([STAGE_NEW, STAGE_QUAL, STAGE_LOST]);
       prisma.tenantLead.findMany.mockResolvedValue([

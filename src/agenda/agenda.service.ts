@@ -1,0 +1,363 @@
+import { Injectable } from '@nestjs/common';
+import type { AuthUser } from '../common/auth/auth.types.js';
+import { BusinessException } from '../common/errors/business.exception.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { RealtimeEventsService } from '../realtime/realtime-events.service.js';
+import type {
+  AgendaQueryDto,
+  CreateAgendaEventDto,
+  UpdateAgendaEventDto,
+} from './dto/agenda-event.dto.js';
+
+/**
+ * Paleta de cores dos colaboradores (ADR-010).
+ *
+ * A cor nunca repete entre pessoas do mesmo tenant: o backend atribui a
+ * primeira cor livre e o Administrador pode trocar por outra ainda não usada.
+ */
+export const USER_COLOR_PALETTE = [
+  '#4f46e5',
+  '#2563eb',
+  '#0284c7',
+  '#059669',
+  '#d97706',
+  '#eb3a42',
+  '#7c3aed',
+  '#64748b',
+] as const;
+
+/** Evento da agenda como a tela a exibe. */
+export interface AgendaEventResponse {
+  id: string;
+  title: string;
+  description: string | null;
+  location: string | null;
+  starts_at: Date;
+  ends_at: Date;
+  /** Dono do evento — a cor do evento é a dele. */
+  owner: { id: string; name: string; color_hex: string };
+  /** Lead vinculado (opcional) — o clique no evento abre a ficha. */
+  tenant_lead_id: string | null;
+}
+
+/** Diretório de pessoas com a cor usada na agenda. */
+export interface AgendaPerson {
+  id: string;
+  name: string;
+  color_hex: string;
+}
+
+/** Erros de contrato da agenda. */
+export const AGENDA_ERROR_CODES = {
+  eventNotFound: 'EVENT_NOT_FOUND',
+  forbidden: 'FORBIDDEN',
+  invalidRange: 'INVALID_RANGE',
+  leadNotFound: 'LEAD_NOT_FOUND',
+} as const;
+
+/**
+ * Agenda compartilhada do time (ADR-007).
+ *
+ * Todos os usuários do tenant **veem** todos os eventos; cada um cria, edita e
+ * apaga os próprios, e o Administrador edita qualquer um. A cor do evento é a
+ * cor do dono — por isso ela não é duplicada no evento.
+ */
+@Injectable()
+export class AgendaService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly realtime: RealtimeEventsService,
+  ) {}
+
+  /** `GET /agenda` — eventos do tenant no intervalo (todos os usuários veem). */
+  async list(
+    user: AuthUser,
+    query: AgendaQueryDto,
+  ): Promise<AgendaEventResponse[]> {
+    const where: Record<string, unknown> = { tenantId: user.tenantId };
+
+    if (query.from || query.to) {
+      where.startsAt = {
+        ...(query.from ? { gte: new Date(query.from) } : {}),
+        ...(query.to ? { lt: new Date(query.to) } : {}),
+      };
+    }
+
+    if (query.tenant_lead_id) {
+      where.tenantLeadId = query.tenant_lead_id;
+    }
+
+    const events = await this.prisma.agendaEvent.findMany({
+      where,
+      include: { owner: { select: { id: true, name: true, colorHex: true } } },
+      orderBy: { startsAt: 'asc' },
+    });
+
+    return events.map(toAgendaEventResponse);
+  }
+
+  /**
+   * `GET /agenda/people` — diretório do time com a cor de cada um.
+   *
+   * É aqui que a cor é atribuída a quem ainda não tem (ADR-010): a primeira
+   * livre da paleta, sem repetir entre pessoas do tenant.
+   */
+  async people(user: AuthUser): Promise<AgendaPerson[]> {
+    const pessoas = await this.prisma.user.findMany({
+      where: { tenantId: user.tenantId, status: { not: 'BLOCKED' } },
+      select: { id: true, name: true, colorHex: true },
+      orderBy: { name: 'asc' },
+    });
+
+    const resultado: AgendaPerson[] = [];
+    const usadas = new Set(
+      pessoas.map((pessoa) => pessoa.colorHex).filter(Boolean) as string[],
+    );
+
+    for (const pessoa of pessoas) {
+      let cor = pessoa.colorHex;
+
+      if (!cor) {
+        cor =
+          USER_COLOR_PALETTE.find((opcao) => !usadas.has(opcao)) ??
+          USER_COLOR_PALETTE[0];
+        usadas.add(cor);
+
+        await this.prisma.user.update({
+          where: { id: pessoa.id },
+          data: { colorHex: cor },
+        });
+      }
+
+      resultado.push({ id: pessoa.id, name: pessoa.name, color_hex: cor });
+    }
+
+    return resultado;
+  }
+
+  /** `POST /agenda` — o evento nasce com o dono sendo quem criou. */
+  async create(
+    user: AuthUser,
+    dto: CreateAgendaEventDto,
+  ): Promise<AgendaEventResponse> {
+    const inicio = new Date(dto.starts_at);
+    const fim = new Date(dto.ends_at);
+
+    this.assertRange(inicio, fim);
+
+    if (dto.tenant_lead_id) {
+      await this.assertLeadDoTenant(user.tenantId, dto.tenant_lead_id);
+    }
+
+    const cor = await this.ensureColor(user);
+
+    const evento = await this.prisma.agendaEvent.create({
+      data: {
+        tenantId: user.tenantId,
+        ownerUserId: user.userId,
+        tenantLeadId: dto.tenant_lead_id ?? null,
+        title: dto.title,
+        description: dto.description ?? null,
+        location: dto.location ?? null,
+        startsAt: inicio,
+        endsAt: fim,
+      },
+      include: { owner: { select: { id: true, name: true, colorHex: true } } },
+    });
+
+    const resposta = toAgendaEventResponse(evento);
+
+    this.emitirMudanca(user.tenantId, resposta);
+
+    return resposta;
+  }
+
+  /** `PATCH /agenda/:id` — só o dono do evento (ou o Admin) edita. */
+  async update(
+    user: AuthUser,
+    id: string,
+    dto: UpdateAgendaEventDto,
+  ): Promise<AgendaEventResponse> {
+    const evento = await this.findEvent(id, user.tenantId);
+    this.assertCanEdit(user, evento.ownerUserId);
+
+    const inicio = dto.starts_at ? new Date(dto.starts_at) : evento.startsAt;
+    const fim = dto.ends_at ? new Date(dto.ends_at) : evento.endsAt;
+
+    this.assertRange(inicio, fim);
+
+    if (dto.tenant_lead_id) {
+      await this.assertLeadDoTenant(user.tenantId, dto.tenant_lead_id);
+    }
+
+    const atualizado = await this.prisma.agendaEvent.update({
+      where: { id },
+      data: {
+        ...(dto.title !== undefined ? { title: dto.title } : {}),
+        ...(dto.description !== undefined
+          ? { description: dto.description }
+          : {}),
+        ...(dto.location !== undefined ? { location: dto.location } : {}),
+        ...(dto.starts_at !== undefined ? { startsAt: inicio } : {}),
+        ...(dto.ends_at !== undefined ? { endsAt: fim } : {}),
+        ...(dto.tenant_lead_id !== undefined
+          ? { tenantLeadId: dto.tenant_lead_id || null }
+          : {}),
+      },
+      include: { owner: { select: { id: true, name: true, colorHex: true } } },
+    });
+
+    const resposta = toAgendaEventResponse(atualizado);
+
+    this.emitirMudanca(user.tenantId, resposta);
+
+    return resposta;
+  }
+
+  /** `DELETE /agenda/:id` — só o dono do evento (ou o Admin) apaga. */
+  async remove(
+    user: AuthUser,
+    id: string,
+  ): Promise<{ deleted: true; id: string }> {
+    const evento = await this.findEvent(id, user.tenantId);
+    this.assertCanEdit(user, evento.ownerUserId);
+
+    await this.prisma.agendaEvent.delete({ where: { id } });
+
+    this.realtime.emit({
+      tenantId: user.tenantId,
+      type: 'agenda.changed',
+      payload: { id, deleted: true },
+    });
+
+    return { deleted: true, id };
+  }
+
+  // ------------------------------------------------------------------ interno
+
+  /**
+   * Publica a mudança no barramento de tempo real.
+   *
+   * O outro usuário da agenda recebe o evento e invalida a consulta — a tela
+   * se atualiza sem recarregar (AC-273).
+   */
+  private emitirMudanca(tenantId: string, evento: AgendaEventResponse): void {
+    this.realtime.emit({
+      tenantId,
+      type: 'agenda.changed',
+      payload: evento,
+    });
+  }
+
+  private async findEvent(id: string, tenantId: string) {
+    const evento = await this.prisma.agendaEvent.findFirst({
+      where: { id, tenantId },
+    });
+
+    if (!evento) {
+      throw new BusinessException(
+        404,
+        AGENDA_ERROR_CODES.eventNotFound,
+        'Evento não encontrado nesta corporação.',
+      );
+    }
+
+    return evento;
+  }
+
+  /** O evento é do dono ou o usuário é Administrador. */
+  private assertCanEdit(user: AuthUser, ownerUserId: string): void {
+    if (user.operationalRole === 'ADMIN' || ownerUserId === user.userId) {
+      return;
+    }
+
+    throw new BusinessException(
+      403,
+      AGENDA_ERROR_CODES.forbidden,
+      'Só o dono do evento ou um Administrador pode alterá-lo.',
+    );
+  }
+
+  private assertRange(inicio: Date, fim: Date): void {
+    if (fim.getTime() <= inicio.getTime()) {
+      throw new BusinessException(
+        400,
+        AGENDA_ERROR_CODES.invalidRange,
+        'O fim do evento precisa ser depois do início.',
+      );
+    }
+  }
+
+  private async assertLeadDoTenant(
+    tenantId: string,
+    leadId: string,
+  ): Promise<void> {
+    const lead = await this.prisma.tenantLead.findFirst({
+      where: { id: leadId, tenantId },
+      select: { id: true },
+    });
+
+    if (!lead) {
+      throw new BusinessException(
+        404,
+        AGENDA_ERROR_CODES.leadNotFound,
+        'Lead não encontrado nesta corporação.',
+      );
+    }
+  }
+
+  /** Garante que o usuário tenha cor — a primeira livre da paleta. */
+  private async ensureColor(user: AuthUser): Promise<string> {
+    const atual = await this.prisma.user.findFirst({
+      where: { id: user.userId, tenantId: user.tenantId },
+      select: { colorHex: true },
+    });
+
+    if (atual?.colorHex) {
+      return atual.colorHex;
+    }
+
+    const emUso = await this.prisma.user.findMany({
+      where: { tenantId: user.tenantId, colorHex: { not: null } },
+      select: { colorHex: true },
+    });
+    const usadas = new Set(emUso.map((linha) => linha.colorHex) as string[]);
+    const cor =
+      USER_COLOR_PALETTE.find((opcao) => !usadas.has(opcao)) ??
+      USER_COLOR_PALETTE[0];
+
+    await this.prisma.user.update({
+      where: { id: user.userId },
+      data: { colorHex: cor },
+    });
+
+    return cor;
+  }
+}
+
+/** Evento do Prisma → evento como a tela a exibe. */
+function toAgendaEventResponse(evento: {
+  id: string;
+  title: string;
+  description: string | null;
+  location: string | null;
+  startsAt: Date;
+  endsAt: Date;
+  tenantLeadId: string | null;
+  owner: { id: string; name: string; colorHex: string | null };
+}): AgendaEventResponse {
+  return {
+    id: evento.id,
+    title: evento.title,
+    description: evento.description,
+    location: evento.location,
+    starts_at: evento.startsAt,
+    ends_at: evento.endsAt,
+    owner: {
+      id: evento.owner.id,
+      name: evento.owner.name,
+      color_hex: evento.owner.colorHex ?? '#64748b',
+    },
+    tenant_lead_id: evento.tenantLeadId,
+  };
+}

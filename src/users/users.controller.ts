@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Param,
@@ -19,12 +20,14 @@ import { CurrentTenant } from '../common/auth/current-user.decorator.js';
 import { CurrentUser } from '../common/auth/current-user.decorator.js';
 import { Roles } from '../common/auth/roles.decorator.js';
 import { BlockUserDto } from './dto/block-user.dto.js';
+import type { DeleteUserDto } from './dto/delete-user.dto.js';
 import { InviteUserDto } from './dto/invite-user.dto.js';
 import { ListUsersQueryDto } from './dto/list-users.dto.js';
 import { UpdateUserDto } from './dto/update-user.dto.js';
 import {
   UsersService,
   type BlockResult,
+  type DeleteUserResult,
   type InviteResult,
   type ManageableUser,
   type UsersPage,
@@ -90,6 +93,26 @@ export class UsersController {
     @CurrentTenant() tenantId: string,
   ): Promise<ManageableUser> {
     return this.users.update(id, dto, tenantId);
+  }
+
+  @Delete(':id')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Exclui definitivamente o colaborador',
+    description:
+      'Remove o registro do colaborador. Os leads atribuídos vão para o substituto indicado; os leads que ele criou e estavam sem dono voltam ao Pool. O histórico da linha do tempo é preservado com o nome do autor.',
+  })
+  @ApiResponse({ status: 200, description: 'Colaborador excluído.' })
+  @ApiResponse({ status: 403, description: 'Perfil sem permissão.' })
+  @ApiResponse({ status: 404, description: 'Colaborador fora da corporação.' })
+  @ApiResponse({ status: 422, description: '`CANNOT_DELETE_SELF`, `LAST_ADMIN` ou `SUBSTITUTE_REQUIRED`.' })
+  async remove(
+    @Param('id') id: string,
+    @Body() dto: DeleteUserDto,
+    @CurrentTenant() tenantId: string,
+    @CurrentUser() actor: AuthUser,
+  ): Promise<DeleteUserResult> {
+    return this.users.delete(id, dto, tenantId, actor);
   }
 
   @Post(':id/block')

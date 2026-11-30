@@ -135,6 +135,9 @@ export async function applyE2eScenario(
     data: scenario.stages.map((stage) => ({
       ...stage,
       tenantId: scenario.tenant.id,
+      // Colunas canônicas do padrão: o `canonicalCode` é o próprio `code`.
+      ownerId: null,
+      canonicalCode: stage.code,
     })),
   });
 

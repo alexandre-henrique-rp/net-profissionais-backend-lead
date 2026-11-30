@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   CompanySize,
@@ -16,15 +16,26 @@ import {
 const schemaPath = fileURLToPath(
   new URL('../../prisma/schema.prisma', import.meta.url),
 );
-const migrationPath = fileURLToPath(
-  new URL(
-    '../../prisma/migrations/0_init_mvp_schema/migration.sql',
-    import.meta.url,
-  ),
+const migrationsDir = fileURLToPath(
+  new URL('../../prisma/migrations', import.meta.url),
 );
 
 const schema = readFileSync(schemaPath, 'utf-8');
-const migration = readFileSync(migrationPath, 'utf-8');
+
+/**
+ * Todas as migrations do projeto, em ordem de nome.
+ *
+ * O Marco S07 adiciona tabelas (`AgendaEvent`, `Notification`, `LeadTask`), então
+ * a sincronia entre o schema e o banco é garantida pelo **conjunto** das
+ * migrations — e não só pela inicial.
+ */
+const migrations = readdirSync(migrationsDir)
+  .filter((entrada) => entrada !== 'migration_lock.toml')
+  .sort()
+  .map((pasta) =>
+    readFileSync(`${migrationsDir}/${pasta}/migration.sql`, 'utf-8'),
+  )
+  .join('\n');
 
 const MODELOS_MVP = [
   'Tenant',
@@ -35,6 +46,10 @@ const MODELOS_MVP = [
   'LeadContact',
   'LeadSpecialDate',
   'LeadTimelineNote',
+  // Marco S07 — agenda compartilhada e alertas em tempo real.
+  'AgendaEvent',
+  'Notification',
+  'LeadTask',
 ];
 
 const blocoDoSchema = (nome: string): string => {
@@ -45,7 +60,7 @@ const blocoDoSchema = (nome: string): string => {
 };
 
 describe('schema Prisma do MVP', () => {
-  it('declara os 8 modelos do MVP @spec:AC-004', () => {
+  it('declara todos os modelos do MVP @spec:AC-004', () => {
     const declarados = [...schema.matchAll(/^model (\w+) \{/gm)].map(
       (match) => match[1],
     );
@@ -140,22 +155,22 @@ describe('schema Prisma do MVP', () => {
     expect(blocoDoSchema('Lead')).toMatch(/cpf\s+String\?\s+@unique/);
   });
 
-  it('gera a migration inicial com as 8 tabelas @spec:AC-005', () => {
-    const tabelas = [...migration.matchAll(/^CREATE TABLE "([^"]+)"/gm)].map(
+  it('gera as tabelas de todas as migrations @spec:AC-005', () => {
+    const tabelas = [...migrations.matchAll(/^CREATE TABLE "([^"]+)"/gm)].map(
       (match) => match[1],
     );
 
     expect(tabelas.sort()).toEqual([...MODELOS_MVP].sort());
   });
 
-  it('mantém o schema e a migração em sincronia @spec:AC-005', () => {
+  it('mantém o schema e as migrations em sincronia @spec:AC-005', () => {
     const tabelasDoSchema = [...schema.matchAll(/^model (\w+) \{/gm)].map(
       (match) => match[1],
     );
-    const tabelasDaMigration = [
-      ...migration.matchAll(/^CREATE TABLE "([^"]+)"/gm),
+    const tabelasDasMigrations = [
+      ...migrations.matchAll(/^CREATE TABLE "([^"]+)"/gm),
     ].map((match) => match[1]);
 
-    expect(tabelasDoSchema.sort()).toEqual(tabelasDaMigration.sort());
+    expect(tabelasDoSchema.sort()).toEqual(tabelasDasMigrations.sort());
   });
 });

@@ -6,6 +6,7 @@ import {
   TIMELINE_NOTE_TYPES,
 } from './lead-detail.constants.js';
 import { CreateTimelineNoteDto } from './dto/create-timeline-note.dto.js';
+import { UpdateLeadDto } from './dto/update-lead.dto.js';
 import { UnlinkLeadDto } from './dto/unlink-lead.dto.js';
 
 /** Roda a validação que o `ValidationPipe` global faria no corpo da requisição. */
@@ -99,5 +100,49 @@ describe('UnlinkLeadDto', () => {
     await expect(validar(UnlinkLeadDto, { reason: 'a'.repeat(2001) })).resolves.toEqual([
       'reason',
     ]);
+  });
+});
+
+describe('UpdateLeadDto', () => {
+  it('recusa CNPJ e CPF no corpo: o documento identifica o lead @spec:AC-248', async () => {
+    await expect(
+      validar(UpdateLeadDto, { version: 1, cnpj: '12.345.678/0001-90' }),
+    ).resolves.toEqual(['cnpj']);
+    await expect(
+      validar(UpdateLeadDto, { version: 1, cpf: '123.456.789-00' }),
+    ).resolves.toEqual(['cpf']);
+  });
+
+  it('aceita o corpo sem documento e exige a versão @spec:AC-248', async () => {
+    await expect(
+      validar(UpdateLeadDto, { version: 1, lead: { company_name: 'Solar Villa' } }),
+    ).resolves.toEqual([]);
+    await expect(validar(UpdateLeadDto, { lead: { company_name: 'Solar Villa' } })).resolves.toEqual([
+      'version',
+    ]);
+  });
+
+  it('valida o formato da data especial em DD/MM @spec:AC-246', async () => {
+    await expect(
+      validar(UpdateLeadDto, {
+        version: 1,
+        special_dates: [{ date_type: 'ANIVERSARIO_EMPRESA', day_month: '02/11' }],
+      }),
+    ).resolves.toEqual([]);
+    await expect(
+      validar(UpdateLeadDto, {
+        version: 1,
+        special_dates: [{ date_type: 'ANIVERSARIO_EMPRESA', day_month: '2/11' }],
+      }),
+    ).resolves.toEqual(['special_dates']);
+  });
+
+  it('recusa capital social negativo e estado com tamanho errado @spec:AC-246', async () => {
+    await expect(
+      validar(UpdateLeadDto, { version: 1, lead: { capital_social: -1 } }),
+    ).resolves.toEqual(['lead']);
+    await expect(
+      validar(UpdateLeadDto, { version: 1, lead: { state: 'São Paulo' } }),
+    ).resolves.toEqual(['lead']);
   });
 });

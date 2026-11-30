@@ -9,6 +9,7 @@ import type { MoveStageDto } from './dto/move-stage.dto.js';
 import type { PipelineOrderBy, PipelineQueryDto } from './dto/pipeline-query.dto.js';
 import { lossReasonLabel, normalizeLossReasonCode } from './loss-reasons.js';
 import { PipelineEventsService } from './pipeline-events.service.js';
+import { StagesService } from '../stages/stages.service.js';
 
 /** Janela de inatividade que acende o alerta do card (48 horas). */
 const STAGNANT_ALERT_MS = 48 * 60 * 60 * 1000;
@@ -25,6 +26,7 @@ const PIPELINE_INCLUDE = {
     },
   },
   assignedUser: { select: { id: true, name: true } },
+  stage: { select: { id: true, code: true, ownerId: true, canonicalCode: true } },
 } as const;
 
 /** Linha do funil com as relações do card resolvidas. */
@@ -217,6 +219,7 @@ export class PipelineService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly events: PipelineEventsService,
+    private readonly stages: StagesService,
   ) {}
 
   /** `GET /leads/pipeline` — funil agrupado nas etapas, com somatórios. */
@@ -225,9 +228,22 @@ export class PipelineService {
     const stageCode =
       query.stage && query.stage !== 'all' ? query.stage : undefined;
 
+    // As colunas dependem de quem está olhando (ADR-005/006):
+    // - o **vendedor** vê o próprio board (colunas pessoais);
+    // - o **Administrador** vê as colunas canônicas do padrão, com os cards de
+    //   todos agrupados pela etapa a que estão ancorados.
+    const boardDoVendedor =
+      user.operationalRole === 'VENDEDOR'
+        ? await this.stages.ensurePersonalBoard(user)
+        : [];
+
     const [stages, rows] = await Promise.all([
       this.prisma.stage.findMany({
-        where: { tenantId: user.tenantId, ...(stageCode ? { code: stageCode } : {}) },
+        where: {
+          tenantId: user.tenantId,
+          ownerId: null,
+          ...(stageCode ? { code: stageCode } : {}),
+        },
         orderBy: { position: 'asc' },
       }),
       this.prisma.tenantLead.findMany({
@@ -239,6 +255,7 @@ export class PipelineService {
 
     const now = Date.now();
     const cardsByStage = new Map<string, PipelineCard[]>();
+    const cardsSemAncora: PipelineCard[] = [];
 
     for (const row of rows) {
       const card = toPipelineCard(row, now);
@@ -249,6 +266,29 @@ export class PipelineService {
         continue;
       }
 
+      const stage = row.stage;
+
+      // Coluna pessoal ancorada: o card entra na etapa canônica equivalente.
+      // Coluna pessoal sem âncora: fica no grupo "Outras coletas".
+      if (user.operationalRole !== 'VENDEDOR' && stage?.ownerId) {
+        if (!stage.canonicalCode) {
+          cardsSemAncora.push(card);
+          continue;
+        }
+
+        const canonica = stages.find((item) => item.code === stage.canonicalCode);
+
+        if (!canonica) {
+          cardsSemAncora.push(card);
+          continue;
+        }
+
+        const cards = cardsByStage.get(canonica.id) ?? [];
+        cards.push(card);
+        cardsByStage.set(canonica.id, cards);
+        continue;
+      }
+
       const cards = cardsByStage.get(row.stageId) ?? [];
 
       cards.push(card);
@@ -256,7 +296,28 @@ export class PipelineService {
       cardsByStage.set(row.stageId, cards);
     }
 
-    const columns: PipelineStageColumn[] = stages.map((stage) => {
+    // O board do vendedor e as colunas canônicas têm formas diferentes no
+    // banco e na API — aqui viram a mesma linha do funil.
+    const colunas: Array<{
+      id: string;
+      name: string;
+      code: string;
+      position: number;
+      colorHex: string;
+      isLostStage: boolean;
+    }> =
+      boardDoVendedor.length > 0
+        ? boardDoVendedor.map((stage) => ({
+            id: stage.id,
+            name: stage.name,
+            code: stage.code,
+            position: stage.position,
+            colorHex: stage.color_hex,
+            isLostStage: stage.is_lost_stage,
+          }))
+        : stages;
+
+    const columns: PipelineStageColumn[] = colunas.map((stage) => {
       const cards = cardsByStage.get(stage.id) ?? [];
       const values = cards
         .map((card) => card.ticket_value)
@@ -276,6 +337,28 @@ export class PipelineService {
         total_value: sumMoney(values),
       };
     });
+
+    // Cartões em coluna pessoal sem âncora não pertencem a nenhuma etapa do
+    // padrão: entram num grupo próprio, no fim do funil do Administrador.
+    if (cardsSemAncora.length > 0) {
+      const values = cardsSemAncora
+        .map((card) => card.ticket_value)
+        .filter((value): value is number => value !== null);
+
+      columns.push({
+        stage: {
+          id: 'outras-coletas',
+          name: 'Outras coletas',
+          code: 'OUTRAS_COLETAS',
+          position: colunas.length + 1,
+          color_hex: '#94a3b8',
+          is_lost_stage: false,
+        },
+        cards: cardsSemAncora,
+        count: cardsSemAncora.length,
+        total_value: sumMoney(values),
+      });
+    }
 
     // Os cards do Pool continuam visíveis na coluna em que estão, mas os KPIs
     // do topo do funil são da **carteira comercial**: lead que ninguém assumiu

@@ -6,10 +6,14 @@ import { createObserveModule } from '@nestjs/observe';
 import { HealthController } from './health/health.controller.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { RedisModule } from './redis/redis.module.js';
+import { AgendaModule } from './agenda/agenda.module.js';
+import { NotificationsModule } from './notifications/notifications.module.js';
+import { RealtimeModule } from './realtime/realtime.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { UsersModule } from './users/users.module.js';
 import { LeadsModule } from './leads/leads.module.js';
 import { PipelineModule } from './pipeline/pipeline.module.js';
+import { StagesModule } from './stages/stages.module.js';
 import { ExportModule } from './export/export.module.js';
 import { LeadDetailModule } from './lead-detail/lead-detail.module.js';
 import { WebhookModule } from './webhook/webhook.module.js';
@@ -40,6 +44,9 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     PrismaModule,
     RedisModule,
     AuthModule,
+    RealtimeModule,
+    AgendaModule,
+    NotificationsModule,
     MailModule,
     UsersModule,
 
@@ -53,6 +60,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     // ---------------------------------------------------------------------
     LeadsModule,
     PipelineModule,
+    StagesModule,
     ExportModule,
     LeadDetailModule,
 

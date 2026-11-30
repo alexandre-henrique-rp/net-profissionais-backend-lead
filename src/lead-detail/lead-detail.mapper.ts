@@ -80,14 +80,22 @@ export interface LeadDetailCompany {
   temperature_score: number | null;
 }
 
-/** Nota da linha do tempo (aba 1). */
+/**
+ * Nota da linha do tempo (aba 1).
+ *
+ * `user` fica nulo quando o autor foi **excluído** (a relação é `SetNull`):
+ * quem lê a conversa vê `author_name`, o nome congelado no momento da escrita.
+ */
 export interface TimelineNoteResponse {
   id: string;
   type: string;
   title: string;
   content: string | null;
   created_at: Date;
-  user: { id: string; name: string };
+  updated_at: Date | null;
+  /** Nome do autor no momento da escrita — sobrevive à exclusão. */
+  author_name: string | null;
+  user: { id: string; name: string } | null;
 }
 
 /** Sócio/decisor do lead (aba 2). */
@@ -181,7 +189,9 @@ export function toTimelineNoteResponse(note: {
   title: string;
   content: string | null;
   createdAt: Date;
-  user: { id: string; name: string };
+  updatedAt?: Date | null;
+  authorName?: string | null;
+  user: { id: string; name: string } | null;
 }): TimelineNoteResponse {
   return {
     id: note.id,
@@ -189,7 +199,9 @@ export function toTimelineNoteResponse(note: {
     title: note.title,
     content: note.content,
     created_at: note.createdAt,
-    user: { id: note.user.id, name: note.user.name },
+    updated_at: note.updatedAt ?? null,
+    author_name: note.authorName ?? note.user?.name ?? null,
+    user: note.user,
   };
 }
 

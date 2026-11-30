@@ -39,4 +39,14 @@ export class PipelineEventsService {
       .asObservable()
       .pipe(filter((event) => event.tenantId === tenantId));
   }
+
+  /**
+   * Fluxo com **todos** os eventos, sem filtro de tenant.
+   *
+   * Quem assina é a ponte do tempo real (`PipelineRealtimeBridge`), que
+   * republica o evento no barramento único do SSE já filtrado por tenant.
+   */
+  all(): Observable<PipelineLeadMovedEvent> {
+    return this.events.asObservable();
+  }
 }
