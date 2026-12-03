@@ -20,7 +20,7 @@ import { CurrentTenant } from '../common/auth/current-user.decorator.js';
 import { CurrentUser } from '../common/auth/current-user.decorator.js';
 import { Roles } from '../common/auth/roles.decorator.js';
 import { BlockUserDto } from './dto/block-user.dto.js';
-import type { DeleteUserDto } from './dto/delete-user.dto.js';
+import { DeleteUserDto } from './dto/delete-user.dto.js';
 import { InviteUserDto } from './dto/invite-user.dto.js';
 import { ListUsersQueryDto } from './dto/list-users.dto.js';
 import { UpdateUserDto } from './dto/update-user.dto.js';

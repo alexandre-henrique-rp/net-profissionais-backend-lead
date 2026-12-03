@@ -10,6 +10,8 @@ const DONO_ID = '22222222-2222-4222-8222-222222222222';
 const EVENTO_ID = '44444444-4444-4444-8444-444444444444';
 const TAREFA_ID = '55555555-5555-4555-8555-555555555555';
 const LEAD_ID = '66666666-6666-4666-8666-666666666666';
+const ADMIN_ID = '77777777-7777-4777-8777-777777777777';
+const PARTICIPANT_ID = '88888888-8888-4888-8888-888888888888';
 
 /** Instante de referência dos testes — 13:30 UTC. */
 const AGORA = new Date('2026-11-28T13:30:00.000Z');
@@ -34,6 +36,7 @@ function evento(overrides: Record<string, unknown> = {}) {
     endsAt: new Date('2026-11-28T15:00:00.000Z'),
     reminded30StartsAt: null,
     reminded5StartsAt: null,
+    participants: [],
     createdAt: new Date('2026-11-20T12:00:00.000Z'),
     updatedAt: new Date('2026-11-20T12:00:00.000Z'),
     ...overrides,
@@ -194,6 +197,44 @@ describe('AgendaRemindersService', () => {
     expect(criacao.userId).toBe(DONO_ID);
     expect(criacao.tenantId).toBe(TENANT_ID);
   });
+
+  it.each([
+    { inicio: INICIO_30, minutos: 30 },
+    { inicio: INICIO_5, minutos: 5 },
+  ])(
+    'avisa cada participante uma vez, $minutos minutos antes @spec:AC-299',
+    async ({ inicio, minutos }) => {
+      eventos.push(
+        evento({
+          startsAt: inicio,
+          participants: [
+            { userId: DONO_ID },
+            { userId: ADMIN_ID },
+            { userId: PARTICIPANT_ID },
+            { userId: PARTICIPANT_ID },
+          ],
+        }),
+      );
+
+      const resultado = await service.scan(AGORA);
+      const chamadas = notifications.create.mock.calls
+        .map(([dados]) => dados)
+        .filter(
+          (dados) =>
+            dados.type === NOTIFICATION_TYPES.agendaReminder &&
+            dados.title === `Reunião em ${minutos} minutos`,
+        );
+      const destinatarios = chamadas.map((dados) => dados.userId);
+
+      // O evento a 4 minutos entra nas janelas de 30 e de 5 na mesma
+      // varredura; o filtro acima separa o aviso que este cenário verifica.
+      expect(resultado.lembretes).toBe(minutos === 5 ? 6 : 3);
+      expect(new Set(destinatarios)).toEqual(
+        new Set([DONO_ID, ADMIN_ID, PARTICIPANT_ID]),
+      );
+      expect(destinatarios).toHaveLength(3);
+    },
+  );
 
   it('transforma a tarefa vencida em notificação @spec:AC-271', async () => {
     tarefas.push(tarefa());

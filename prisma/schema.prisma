@@ -123,14 +123,14 @@ model Tenant {
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
 
-  users        User[]
-  stages       Stage[]
-  leads        TenantLead[]
-  agendaEvents AgendaEvent[]
+  users         User[]
+  stages        Stage[]
+  leads         TenantLead[]
+  agendaEvents  AgendaEvent[]
   notifications Notification[]
-  leadTasks    LeadTask[]
-  contacts     LeadContact[]
-  specialDates LeadSpecialDate[]
+  leadTasks     LeadTask[]
+  contacts      LeadContact[]
+  specialDates  LeadSpecialDate[]
 }
 
 model User {
@@ -151,35 +151,36 @@ model User {
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
 
-  tenant        Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  assignedLeads TenantLead[]       @relation("AssignedLeads")
-  personalStages Stage[]
-  agendaEvents   AgendaEvent[]
-  notifications Notification[]
-  leadTasks      LeadTask[]
-  createdLeads  TenantLead[]       @relation("CreatedLeads")
-  timelineNotes LeadTimelineNote[]
+  tenant               Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  assignedLeads        TenantLead[]             @relation("AssignedLeads")
+  personalStages       Stage[]
+  agendaEvents         AgendaEvent[]
+  agendaParticipations AgendaEventParticipant[]
+  notifications        Notification[]
+  leadTasks            LeadTask[]
+  createdLeads         TenantLead[]             @relation("CreatedLeads")
+  timelineNotes        LeadTimelineNote[]
 
   // `@@unique` já cria o índice de busca por (tenantId, email).
   @@unique([tenantId, email])
 }
 
 model Stage {
-  id          String   @id @default(uuid()) @db.Uuid
-  tenantId    String   @db.Uuid
-  name        String
-  code        String   @db.VarChar(50)
-  position    Int
-  colorHex    String   @db.VarChar(7)
-  isLostStage Boolean  @default(false)
+  id            String   @id @default(uuid()) @db.Uuid
+  tenantId      String   @db.Uuid
+  name          String
+  code          String   @db.VarChar(50)
+  position      Int
+  colorHex      String   @db.VarChar(7)
+  isLostStage   Boolean  @default(false)
   /// Dono da coluna. `null` = coluna **canônica** (o padrão da corporação);
   /// preenchido = coluna pessoal do vendedor (ADR-005).
-  ownerId     String?  @db.Uuid
+  ownerId       String?  @db.Uuid
   /// Código da coluna canônica à qual esta coluna pessoal está ancorada.
   /// `null` = coluna pessoal sem âncora (organização própria do vendedor).
-  canonicalCode String? @db.VarChar(50)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  canonicalCode String?  @db.VarChar(50)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
   tenant Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   owner  User?        @relation(fields: [ownerId], references: [id], onDelete: Cascade)
@@ -196,31 +197,51 @@ model Stage {
 /// produto é fixo. A cor do evento é a do dono (`owner.colorHex`), então ela
 /// não é duplicada aqui.
 model AgendaEvent {
-  id           String   @id @default(uuid()) @db.Uuid
-  tenantId     String   @db.Uuid
+  id                 String    @id @default(uuid()) @db.Uuid
+  tenantId           String    @db.Uuid
   /// Dono do evento: quem criou e quem pode editar.
-  ownerUserId  String   @db.Uuid
+  ownerUserId        String    @db.Uuid
   /// Lead opcional ao qual o evento se refere.
-  tenantLeadId String?  @db.Uuid
-  title        String
-  description  String?
-  location     String?
-  startsAt     DateTime
-  endsAt       DateTime
+  tenantLeadId       String?   @db.Uuid
+  title              String
+  description        String?
+  location           String?
+  /// Link HTTP/HTTPS opcional da videoconferência.
+  videoUrl           String?   @db.VarChar(500)
+  startsAt           DateTime
+  endsAt             DateTime
   /// Início do evento para o qual o lembrete de 30 min já disparou (dedup).
   reminded30StartsAt DateTime?
   /// Início do evento para o qual o lembrete de 5 min já disparou (dedup).
   reminded5StartsAt  DateTime?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
-  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  owner     User       @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
-  tenantLead TenantLead? @relation(fields: [tenantLeadId], references: [id], onDelete: SetNull)
+  tenant       Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  owner        User                     @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  tenantLead   TenantLead?              @relation(fields: [tenantLeadId], references: [id], onDelete: SetNull)
+  participants AgendaEventParticipant[]
 
   @@index([tenantId, startsAt])
   @@index([ownerUserId, startsAt])
   @@index([tenantLeadId])
+}
+
+/// Pessoa relacionada a um evento da agenda.
+///
+/// O dono e todos os administradores ativos entram por padrão. A unicidade
+/// impede notificações duplicadas quando alguém aparece em mais de um papel.
+model AgendaEventParticipant {
+  id        String   @id @default(uuid()) @db.Uuid
+  eventId   String   @db.Uuid
+  userId    String   @db.Uuid
+  createdAt DateTime @default(now())
+
+  event AgendaEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user  User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, userId])
+  @@index([userId])
 }
 
 /// Notificação do sino (Módulo 07).
@@ -262,9 +283,9 @@ model LeadTask {
   notifiedAt   DateTime?
   createdAt    DateTime  @default(now())
 
-  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   tenantLead TenantLead @relation(fields: [tenantLeadId], references: [id], onDelete: Cascade)
-  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([tenantId, userId, dueAt])
   @@index([tenantLeadId])

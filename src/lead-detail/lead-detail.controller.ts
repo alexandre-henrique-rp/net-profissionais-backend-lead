@@ -18,7 +18,7 @@ import type { AuthUser } from '../common/auth/auth.types.js';
 import { CurrentUser } from '../common/auth/current-user.decorator.js';
 import { Roles } from '../common/auth/roles.decorator.js';
 import { CreateTimelineNoteDto } from './dto/create-timeline-note.dto.js';
-import type { UpdateLeadDto } from './dto/update-lead.dto.js';
+import { UpdateLeadDto } from './dto/update-lead.dto.js';
 import { UnlinkLeadDto } from './dto/unlink-lead.dto.js';
 import { UpdateTimelineNoteDto } from './dto/update-timeline-note.dto.js';
 import type {

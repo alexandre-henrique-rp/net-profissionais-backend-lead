@@ -26,32 +26,55 @@ export const USER_COLOR_PALETTE = [
   '#64748b',
 ] as const;
 
+export interface AgendaParticipant {
+  id: string;
+  name: string;
+  color_hex: string;
+  operational_role: string;
+}
+
+/** Seleção completa usada em todas as leituras e escritas do evento. */
+const AGENDA_EVENT_INCLUDE = {
+  owner: { select: { id: true, name: true, colorHex: true } },
+  participants: {
+    select: {
+      user: {
+        select: {
+          id: true,
+          name: true,
+          colorHex: true,
+          operationalRole: true,
+        },
+      },
+    },
+  },
+} as const;
+
 /** Evento da agenda como a tela a exibe. */
 export interface AgendaEventResponse {
   id: string;
   title: string;
   description: string | null;
   location: string | null;
+  video_url: string | null;
   starts_at: Date;
   ends_at: Date;
   /** Dono do evento — a cor do evento é a dele. */
   owner: { id: string; name: string; color_hex: string };
+  participants: AgendaParticipant[];
   /** Lead vinculado (opcional) — o clique no evento abre a ficha. */
   tenant_lead_id: string | null;
 }
 
 /** Diretório de pessoas com a cor usada na agenda. */
-export interface AgendaPerson {
-  id: string;
-  name: string;
-  color_hex: string;
-}
+export type AgendaPerson = AgendaParticipant;
 
 /** Erros de contrato da agenda. */
 export const AGENDA_ERROR_CODES = {
   eventNotFound: 'EVENT_NOT_FOUND',
   forbidden: 'FORBIDDEN',
   invalidRange: 'INVALID_RANGE',
+  invalidParticipants: 'INVALID_PARTICIPANTS',
   leadNotFound: 'LEAD_NOT_FOUND',
 } as const;
 
@@ -89,7 +112,7 @@ export class AgendaService {
 
     const events = await this.prisma.agendaEvent.findMany({
       where,
-      include: { owner: { select: { id: true, name: true, colorHex: true } } },
+      include: AGENDA_EVENT_INCLUDE,
       orderBy: { startsAt: 'asc' },
     });
 
@@ -104,8 +127,8 @@ export class AgendaService {
    */
   async people(user: AuthUser): Promise<AgendaPerson[]> {
     const pessoas = await this.prisma.user.findMany({
-      where: { tenantId: user.tenantId, status: { not: 'BLOCKED' } },
-      select: { id: true, name: true, colorHex: true },
+      where: { tenantId: user.tenantId, status: 'ACTIVE' },
+      select: { id: true, name: true, colorHex: true, operationalRole: true },
       orderBy: { name: 'asc' },
     });
 
@@ -129,7 +152,12 @@ export class AgendaService {
         });
       }
 
-      resultado.push({ id: pessoa.id, name: pessoa.name, color_hex: cor });
+      resultado.push({
+        id: pessoa.id,
+        name: pessoa.name,
+        color_hex: cor,
+        operational_role: pessoa.operationalRole,
+      });
     }
 
     return resultado;
@@ -150,6 +178,11 @@ export class AgendaService {
     }
 
     const cor = await this.ensureColor(user);
+    const participantIds = await this.resolveParticipantIds(
+      user.tenantId,
+      user.userId,
+      dto.participant_ids ?? [],
+    );
 
     const evento = await this.prisma.agendaEvent.create({
       data: {
@@ -159,10 +192,14 @@ export class AgendaService {
         title: dto.title,
         description: dto.description ?? null,
         location: dto.location ?? null,
+        videoUrl: dto.video_url ?? null,
         startsAt: inicio,
         endsAt: fim,
+        participants: {
+          create: participantIds.map((userId) => ({ userId })),
+        },
       },
-      include: { owner: { select: { id: true, name: true, colorHex: true } } },
+      include: AGENDA_EVENT_INCLUDE,
     });
 
     const resposta = toAgendaEventResponse(evento);
@@ -190,6 +227,15 @@ export class AgendaService {
       await this.assertLeadDoTenant(user.tenantId, dto.tenant_lead_id);
     }
 
+    const participantIds =
+      dto.participant_ids !== undefined
+        ? await this.resolveParticipantIds(
+            user.tenantId,
+            evento.ownerUserId,
+            dto.participant_ids,
+          )
+        : undefined;
+
     const atualizado = await this.prisma.agendaEvent.update({
       where: { id },
       data: {
@@ -198,13 +244,22 @@ export class AgendaService {
           ? { description: dto.description }
           : {}),
         ...(dto.location !== undefined ? { location: dto.location } : {}),
+        ...(dto.video_url !== undefined ? { videoUrl: dto.video_url } : {}),
         ...(dto.starts_at !== undefined ? { startsAt: inicio } : {}),
         ...(dto.ends_at !== undefined ? { endsAt: fim } : {}),
         ...(dto.tenant_lead_id !== undefined
           ? { tenantLeadId: dto.tenant_lead_id || null }
           : {}),
+        ...(participantIds !== undefined
+          ? {
+              participants: {
+                deleteMany: {},
+                create: participantIds.map((userId) => ({ userId })),
+              },
+            }
+          : {}),
       },
-      include: { owner: { select: { id: true, name: true, colorHex: true } } },
+      include: AGENDA_EVENT_INCLUDE,
     });
 
     const resposta = toAgendaEventResponse(atualizado);
@@ -279,7 +334,11 @@ export class AgendaService {
   }
 
   private assertRange(inicio: Date, fim: Date): void {
-    if (fim.getTime() <= inicio.getTime()) {
+    if (
+      Number.isNaN(inicio.getTime()) ||
+      Number.isNaN(fim.getTime()) ||
+      fim.getTime() <= inicio.getTime()
+    ) {
       throw new BusinessException(
         400,
         AGENDA_ERROR_CODES.invalidRange,
@@ -304,6 +363,41 @@ export class AgendaService {
         'Lead não encontrado nesta corporação.',
       );
     }
+  }
+
+  /**
+   * Resolve os participantes sem confiar no tenant vindo do cliente.
+   *
+   * A lista escolhida precisa ser inteira de usuários ativos da empresa. O
+   * dono e todos os admins ativos entram depois, e o Set elimina sobreposição
+   * de papéis e escolhas repetidas.
+   */
+  private async resolveParticipantIds(
+    tenantId: string,
+    ownerUserId: string,
+    selectedIds: string[],
+  ): Promise<string[]> {
+    const ativos = await this.prisma.user.findMany({
+      where: { tenantId, status: 'ACTIVE' },
+      select: { id: true, operationalRole: true },
+    });
+    const idsAtivos = new Set(ativos.map((pessoa) => pessoa.id));
+    const listaObrigatoria = [ownerUserId, ...selectedIds];
+    const invalido = listaObrigatoria.find((id) => !idsAtivos.has(id));
+
+    if (invalido) {
+      throw new BusinessException(
+        400,
+        AGENDA_ERROR_CODES.invalidParticipants,
+        'Os participantes precisam ser usuários ativos desta corporação.',
+      );
+    }
+
+    const adminIds = ativos
+      .filter((pessoa) => pessoa.operationalRole === 'ADMIN')
+      .map((pessoa) => pessoa.id);
+
+    return [...new Set([ownerUserId, ...adminIds, ...selectedIds])];
   }
 
   /** Garante que o usuário tenha cor — a primeira livre da paleta. */
@@ -341,16 +435,26 @@ function toAgendaEventResponse(evento: {
   title: string;
   description: string | null;
   location: string | null;
+  videoUrl: string | null;
   startsAt: Date;
   endsAt: Date;
   tenantLeadId: string | null;
   owner: { id: string; name: string; colorHex: string | null };
+  participants: {
+    user: {
+      id: string;
+      name: string;
+      colorHex: string | null;
+      operationalRole: string;
+    };
+  }[];
 }): AgendaEventResponse {
   return {
     id: evento.id,
     title: evento.title,
     description: evento.description,
     location: evento.location,
+    video_url: evento.videoUrl,
     starts_at: evento.startsAt,
     ends_at: evento.endsAt,
     owner: {
@@ -358,6 +462,14 @@ function toAgendaEventResponse(evento: {
       name: evento.owner.name,
       color_hex: evento.owner.colorHex ?? '#64748b',
     },
+    participants: evento.participants
+      .map(({ user }) => ({
+        id: user.id,
+        name: user.name,
+        color_hex: user.colorHex ?? '#64748b',
+        operational_role: user.operationalRole,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')),
     tenant_lead_id: evento.tenantLeadId,
   };
 }

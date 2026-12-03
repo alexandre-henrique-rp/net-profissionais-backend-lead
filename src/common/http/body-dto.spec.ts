@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
  * teste existe: ele lê o código-fonte e barra o padrão.
  */
 describe('DTO do corpo da requisição', () => {
-  const raizSrc = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  const raizSrc = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
   /** Todos os controllers do backend. */
   function controllers(): string[] {
@@ -43,7 +43,7 @@ describe('DTO do corpo da requisição', () => {
     return achados;
   }
 
-  it('AC-224: nenhum @Body() usa DTO importado só como tipo @spec:AC-224', () => {
+  it('AC-224/AC-296: nenhum @Body() usa DTO importado só como tipo @spec:AC-224 @spec:AC-296', () => {
     const infratores: string[] = [];
 
     for (const arquivo of controllers()) {
@@ -54,7 +54,7 @@ describe('DTO do corpo da requisição', () => {
 
       for (const [, dto] of corpos) {
         const somenteTipo = new RegExp(
-          `import\\s+type\\s+\\{[^}]*\\b${dto}\\b[^}]*\\}`,
+          `(?:import\\s+type\\s+\\{[^}]*\\b${dto}\\b[^}]*\\}|import\\s+\\{[^}]*\\btype\\s+${dto}\\b[^}]*\\})`,
           'm',
         );
 

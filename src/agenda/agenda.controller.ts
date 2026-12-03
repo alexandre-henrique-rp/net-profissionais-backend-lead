@@ -19,9 +19,9 @@ import type { AuthUser } from '../common/auth/auth.types.js';
 import { CurrentUser } from '../common/auth/current-user.decorator.js';
 import { Roles } from '../common/auth/roles.decorator.js';
 import {
-  type AgendaQueryDto,
-  type CreateAgendaEventDto,
-  type UpdateAgendaEventDto,
+  AgendaQueryDto,
+  CreateAgendaEventDto,
+  UpdateAgendaEventDto,
 } from './dto/agenda-event.dto.js';
 import { AgendaService } from './agenda.service.js';
 

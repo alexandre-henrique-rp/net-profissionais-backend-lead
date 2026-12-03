@@ -1,9 +1,12 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
+  ArrayUnique,
+  IsArray,
   IsISO8601,
   IsOptional,
   IsString,
+  IsUrl,
   IsUUID,
   MaxLength,
   MinLength,
@@ -29,11 +32,21 @@ export class CreateAgendaEventDto {
   @MaxLength(1000)
   description?: string;
 
-  @ApiPropertyOptional({ example: 'Escritório — Sala 3' })
+  @ApiPropertyOptional({ example: 'Escritório — Sala 3', nullable: true })
   @IsOptional()
   @IsString()
   @MaxLength(160)
-  location?: string;
+  location?: string | null;
+
+  @ApiPropertyOptional({
+    example: 'https://meet.google.com/abc-defg-hij',
+    nullable: true,
+  })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsOptional()
+  @IsUrl({ protocols: ['http', 'https'], require_protocol: true })
+  @MaxLength(500)
+  video_url?: string | null;
 
   @ApiProperty({ example: '2026-11-28T17:00:00.000Z' })
   @IsISO8601()
@@ -50,6 +63,18 @@ export class CreateAgendaEventDto {
   @IsOptional()
   @IsUUID()
   tenant_lead_id?: string;
+
+  @ApiPropertyOptional({
+    type: [String],
+    example: ['22222222-2222-4222-8222-222222222222'],
+    description:
+      'Usuários ativos da empresa. O dono e todos os admins ativos entram automaticamente.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsUUID('4', { each: true })
+  participant_ids?: string[];
 }
 
 /** Corpo do `PATCH /agenda/:id`. */
@@ -68,11 +93,18 @@ export class UpdateAgendaEventDto {
   @MaxLength(1000)
   description?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ nullable: true })
   @IsOptional()
   @IsString()
   @MaxLength(160)
-  location?: string;
+  location?: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsOptional()
+  @IsUrl({ protocols: ['http', 'https'], require_protocol: true })
+  @MaxLength(500)
+  video_url?: string | null;
 
   @ApiPropertyOptional({ example: '2026-11-28T17:00:00.000Z' })
   @IsOptional()
@@ -88,6 +120,13 @@ export class UpdateAgendaEventDto {
   @IsOptional()
   @IsUUID()
   tenant_lead_id?: string;
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsUUID('4', { each: true })
+  participant_ids?: string[];
 }
 
 /** Filtros de `GET /agenda`. */

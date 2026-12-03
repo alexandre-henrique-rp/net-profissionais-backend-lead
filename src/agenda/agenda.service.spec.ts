@@ -9,6 +9,28 @@ const USER_ID = '22222222-2222-4222-8222-222222222222';
 const OUTRO_USUARIO_ID = '33333333-3333-4333-8333-333333333333';
 const EVENTO_ID = '44444444-4444-4444-8444-444444444444';
 const LEAD_ID = '55555555-5555-4555-8555-555555555555';
+const PARTICIPANT_ID = '66666666-6666-4666-8666-666666666666';
+
+const PESSOAS = {
+  [USER_ID]: {
+    id: USER_ID,
+    name: 'Ana Vendedora',
+    colorHex: '#4f46e5',
+    operationalRole: 'VENDEDOR',
+  },
+  [OUTRO_USUARIO_ID]: {
+    id: OUTRO_USUARIO_ID,
+    name: 'Vitor Administrador',
+    colorHex: '#2563eb',
+    operationalRole: 'ADMIN',
+  },
+  [PARTICIPANT_ID]: {
+    id: PARTICIPANT_ID,
+    name: 'Maria Vendedora',
+    colorHex: '#059669',
+    operationalRole: 'VENDEDOR',
+  },
+} as const;
 
 const INICIO = '2026-11-28T17:00:00.000Z';
 const FIM = '2026-11-28T18:00:00.000Z';
@@ -39,13 +61,29 @@ function evento(overrides: Record<string, unknown> = {}) {
     title: 'Reunião com Solar Villa',
     description: null,
     location: null,
+    videoUrl: null,
     startsAt: new Date(INICIO),
     endsAt: new Date(FIM),
     createdAt: new Date('2026-11-20T12:00:00.000Z'),
     updatedAt: new Date('2026-11-20T12:00:00.000Z'),
     owner: { id: USER_ID, name: 'Ana Vendedora', colorHex: '#4f46e5' },
+    participants: [],
     ...overrides,
   };
+}
+
+/** Simula o `include` aninhado de participantes nas escritas do Prisma. */
+function eventoComDados(data: Record<string, unknown>) {
+  const participantes = (
+    data.participants as { create?: { userId: string }[] } | undefined
+  )?.create;
+
+  return evento({
+    ...data,
+    participants: (participantes ?? []).map(({ userId }) => ({
+      user: PESSOAS[userId as keyof typeof PESSOAS],
+    })),
+  });
 }
 
 /** Extrai o erro de negócio lançado. */
@@ -89,17 +127,19 @@ describe('AgendaService', () => {
         create: vi
           .fn()
           .mockImplementation(
-            async ({ data }: { data: Record<string, unknown> }) => evento(data),
+            async ({ data }: { data: Record<string, unknown> }) =>
+              eventoComDados(data),
           ),
         update: vi
           .fn()
           .mockImplementation(
-            async ({ data }: { data: Record<string, unknown> }) => evento(data),
+            async ({ data }: { data: Record<string, unknown> }) =>
+              eventoComDados(data),
           ),
         delete: vi.fn().mockResolvedValue({}),
       },
       user: {
-        findMany: vi.fn().mockResolvedValue([]),
+        findMany: vi.fn().mockResolvedValue(Object.values(PESSOAS)),
         findFirst: vi.fn().mockResolvedValue({ colorHex: '#4f46e5' }),
         update: vi.fn().mockResolvedValue({}),
       },
@@ -180,6 +220,74 @@ describe('AgendaService', () => {
       expect(criado.owner.id).toBe(USER_ID);
     });
 
+    it('salva um evento válido para vendedor e Administrador @spec:AC-296', async () => {
+      for (const usuario of [vendedor, administrador]) {
+        await service.create(usuario, {
+          title: 'Reunião de fechamento',
+          location: 'Sala 3',
+          starts_at: INICIO,
+          ends_at: FIM,
+        });
+      }
+
+      expect(prisma.agendaEvent.create).toHaveBeenCalledTimes(2);
+      expect(
+        prisma.agendaEvent.create.mock.calls.map(
+          ([{ data }]) => data.ownerUserId,
+        ),
+      ).toEqual([USER_ID, OUTRO_USUARIO_ID]);
+    });
+
+    it('inclui dono, admins ativos e participantes escolhidos sem repetir @spec:AC-297', async () => {
+      const criado = await service.create(vendedor, {
+        title: 'Reunião com o time',
+        starts_at: INICIO,
+        ends_at: FIM,
+        participant_ids: [PARTICIPANT_ID, PARTICIPANT_ID],
+      });
+
+      const criacao = prisma.agendaEvent.create.mock.calls[0][0] as {
+        data: { participants: { create: { userId: string }[] } };
+      };
+      const ids = criacao.data.participants.create.map(
+        (participante) => participante.userId,
+      );
+
+      expect(ids).toHaveLength(3);
+      expect(new Set(ids)).toEqual(
+        new Set([USER_ID, OUTRO_USUARIO_ID, PARTICIPANT_ID]),
+      );
+      expect(criado.participants).toHaveLength(3);
+    });
+
+    it('recusa participante que não é usuário ativo da empresa @spec:AC-298', async () => {
+      const error = await catchBusinessError(
+        service.create(vendedor, {
+          title: 'Reunião com outra empresa',
+          starts_at: INICIO,
+          ends_at: FIM,
+          participant_ids: ['77777777-7777-4777-8777-777777777777'],
+        }),
+      );
+
+      expect(error.getStatus()).toBe(400);
+      expect(error.code).toBe('INVALID_PARTICIPANTS');
+      expect(prisma.agendaEvent.create).not.toHaveBeenCalled();
+    });
+
+    it('persiste endereço e link de vídeo opcionais @spec:AC-300', async () => {
+      const criado = await service.create(vendedor, {
+        title: 'Reunião por vídeo',
+        location: 'Sala 3',
+        video_url: 'https://meet.google.com/abc-defg-hij',
+        starts_at: INICIO,
+        ends_at: FIM,
+      });
+
+      expect(criado.location).toBe('Sala 3');
+      expect(criado.video_url).toBe('https://meet.google.com/abc-defg-hij');
+    });
+
     it('recusa evento que termina antes de começar @spec:AC-264', async () => {
       const error = await catchBusinessError(
         service.create(vendedor, {
@@ -248,6 +356,24 @@ describe('AgendaService', () => {
 
       expect(prisma.agendaEvent.update).toHaveBeenCalled();
     });
+
+    it('sincroniza participantes na edição mantendo dono e admins @spec:AC-297', async () => {
+      await service.update(vendedor, EVENTO_ID, {
+        participant_ids: [PARTICIPANT_ID],
+      });
+
+      const edicao = prisma.agendaEvent.update.mock.calls[0][0] as {
+        data: { participants: { create: { userId: string }[] } };
+      };
+      const ids = edicao.data.participants.create.map(
+        (participante) => participante.userId,
+      );
+
+      expect(new Set(ids)).toEqual(
+        new Set([USER_ID, OUTRO_USUARIO_ID, PARTICIPANT_ID]),
+      );
+      expect(edicao.data.participants).toHaveProperty('deleteMany');
+    });
   });
 
   describe('people', () => {
@@ -265,6 +391,17 @@ describe('AgendaService', () => {
         where: { id: USER_ID },
         data: { colorHex: '#2563eb' },
       });
+    });
+
+    it('oferece somente usuários ativos e informa o papel @spec:AC-297', async () => {
+      const pessoas = await service.people(vendedor);
+
+      expect(prisma.user.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { tenantId: TENANT_ID, status: 'ACTIVE' },
+        }),
+      );
+      expect(pessoas[0]).toHaveProperty('operational_role');
     });
   });
 });

@@ -24,8 +24,9 @@ export interface ReminderScanResult {
  *
  * O job roda a cada minuto e procura dois tipos de aviso:
  *
- * 1. **Reunião em 30 e 5 minutos** — a notificação vai para o **dono** do
- *    evento (AC-270): quem não participa da reunião não recebe o lembrete.
+ * 1. **Reunião em 30 e 5 minutos** — a notificação vai para cada
+ *    **participante** do evento: quem não participa não recebe o lembrete.
+ *    Eventos antigos sem relação continuam avisando o dono (AC-270/AC-299).
  * 2. **Tarefa de lead vencida** — a notificação vai para quem criou a tarefa,
  *    porque o alerta de lead é privado (AC-271).
  *
@@ -66,7 +67,7 @@ export class AgendaRemindersService {
   }
 
   /**
-   * Lembrete de reunião: dispara para o dono do evento.
+   * Lembrete de reunião: dispara uma vez para cada participante.
    *
    * A janela é `(agora, agora + minutos]` — quem roda atrasado ainda avisa,
    * e a dedup garante que não repita.
@@ -89,6 +90,7 @@ export class AgendaRemindersService {
         startsAt: true,
         reminded30StartsAt: true,
         reminded5StartsAt: true,
+        participants: { select: { userId: true } },
       },
     });
 
@@ -106,14 +108,21 @@ export class AgendaRemindersService {
         continue;
       }
 
-      await this.notifications.create({
-        tenantId: evento.tenantId,
-        userId: evento.ownerUserId,
-        type: NOTIFICATION_TYPES.agendaReminder,
-        title: `Reunião em ${minutos} minutos`,
-        body: `${evento.title} · ${formatarHora(evento.startsAt)}`,
-        link: '/agenda',
-      });
+      const destinatarios = new Set([
+        evento.ownerUserId,
+        ...evento.participants.map((participante) => participante.userId),
+      ]);
+
+      for (const userId of destinatarios) {
+        await this.notifications.create({
+          tenantId: evento.tenantId,
+          userId,
+          type: NOTIFICATION_TYPES.agendaReminder,
+          title: `Reunião em ${minutos} minutos`,
+          body: `${evento.title} · ${formatarHora(evento.startsAt)}`,
+          link: '/agenda',
+        });
+      }
 
       await this.prisma.agendaEvent.update({
         where: { id: evento.id },
@@ -123,7 +132,7 @@ export class AgendaRemindersService {
             : { reminded5StartsAt: evento.startsAt },
       });
 
-      disparados += 1;
+      disparados += destinatarios.size;
     }
 
     return disparados;
