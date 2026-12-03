@@ -31,10 +31,6 @@ import {
 } from './lead-detail.mapper.js';
 
 /** Texto padrão da nota quando o vendedor devolve o lead sem justificar. */
-/** UUID em qualquer versão: o Prisma lança erro (500) se a coluna `uuid` receber outro formato. */
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 const DEFAULT_UNLINK_REASON =
   'Vendedor se desvinculou do lead. Devolvido ao Pool para redistribuição.';
 
