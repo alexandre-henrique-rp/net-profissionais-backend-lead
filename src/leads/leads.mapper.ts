@@ -1,3 +1,4 @@
+import { digitsOrNull } from '../common/text/digits.js';
 import type { Prisma } from '../generated/prisma/client.js';
 
 /**
@@ -115,14 +116,14 @@ export function toLeadResponse(
   return {
     id: lead.id,
     personType: lead.personType,
-    cnpj: lead.cnpj,
-    cpf: lead.cpf,
+    cnpj: digitsOrNull(lead.cnpj),
+    cpf: digitsOrNull(lead.cpf),
     companyName: lead.companyName,
     tradeName: lead.tradeName,
     primaryCnae: lead.primaryCnae,
     cnaeDescription: lead.cnaeDescription,
     capitalSocial: toNumber(lead.capitalSocial),
-    postalCode: lead.postalCode,
+    postalCode: digitsOrNull(lead.postalCode),
     street: lead.street,
     number: lead.number,
     complement: lead.complement,
@@ -146,7 +147,7 @@ export function toContactResponse(
     id: contact.id,
     name: contact.name,
     role: contact.role,
-    phone: contact.phone,
+    phone: digitsOrNull(contact.phone),
     email: contact.email,
     birthday: contact.birthday,
     isPrimary: contact.isPrimary,

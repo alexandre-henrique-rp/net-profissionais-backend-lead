@@ -1,3 +1,4 @@
+import { digitsOrNull } from '../common/text/digits.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { TIMELINE_NOTES_LIMIT } from './lead-detail.constants.js';
 
@@ -211,14 +212,14 @@ function toCompany(row: LeadDetailRow): LeadDetailCompany {
   return {
     id: lead.id,
     person_type: lead.personType,
-    cnpj: lead.cnpj,
-    cpf: lead.cpf,
+    cnpj: digitsOrNull(lead.cnpj),
+    cpf: digitsOrNull(lead.cpf),
     company_name: lead.companyName,
     trade_name: lead.tradeName,
     primary_cnae: lead.primaryCnae,
     cnae_description: lead.cnaeDescription,
     capital_social: toNumber(lead.capitalSocial),
-    postal_code: lead.postalCode,
+    postal_code: digitsOrNull(lead.postalCode),
     street: lead.street,
     number: lead.number,
     complement: lead.complement,
@@ -273,7 +274,7 @@ export function toLeadDetailResponse(row: LeadDetailRow): LeadDetailResponse {
       id: contact.id,
       name: contact.name,
       role: contact.role,
-      phone: contact.phone,
+      phone: digitsOrNull(contact.phone),
       email: contact.email,
       birthday: contact.birthday,
       is_primary: contact.isPrimary,
@@ -287,7 +288,7 @@ export function toLeadDetailResponse(row: LeadDetailRow): LeadDetailResponse {
       description: date.description,
     })),
     fiscal: {
-      cnpj: company.cnpj,
+      cnpj: digitsOrNull(company.cnpj),
       company_name: company.company_name,
       trade_name: company.trade_name,
       primary_cnae: company.primary_cnae,

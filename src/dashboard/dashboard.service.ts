@@ -1,4 +1,9 @@
 import { Injectable } from '@nestjs/common';
+import {
+  type LeadNameSource,
+  leadDisplayName,
+  principalContactSelect,
+} from '../common/text/lead-name.js';
 import type { AuthUser } from '../common/auth/auth.types.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
@@ -61,7 +66,7 @@ interface AdminLeadRow extends DashboardLeadRow {
 
 interface SellerLeadRow extends DashboardLeadRow {
   expectedCloseDate: Date | null;
-  lead: { companyName: string | null; tradeName: string | null };
+  lead: LeadNameSource;
   stage: { name: string };
 }
 
@@ -99,16 +104,25 @@ const ADMIN_ROW_SELECT = {
   assignedUser: { select: { id: true, name: true } },
 } satisfies Prisma.TenantLeadSelect;
 
-const SELLER_ROW_SELECT = {
-  id: true,
-  stageId: true,
-  status: true,
-  ticketValue: true,
-  lastContactAt: true,
-  expectedCloseDate: true,
-  lead: { select: { companyName: true, tradeName: true } },
-  stage: { select: { name: true } },
-} satisfies Prisma.TenantLeadSelect;
+function sellerRowSelect(tenantId: string) {
+  return {
+    id: true,
+    stageId: true,
+    status: true,
+    ticketValue: true,
+    lastContactAt: true,
+    expectedCloseDate: true,
+    lead: {
+      select: {
+        personType: true,
+        companyName: true,
+        tradeName: true,
+        contacts: principalContactSelect(tenantId),
+      },
+    },
+    stage: { select: { name: true } },
+  } satisfies Prisma.TenantLeadSelect;
+}
 
 const CAPTADOR_ROW_SELECT = {
   id: true,
@@ -336,12 +350,12 @@ export class DashboardService {
           ...periodDateFilter(period),
           ...buildChannelFilter(query.channel),
         },
-        select: SELLER_ROW_SELECT,
+        select: sellerRowSelect(user.tenantId),
       }),
       // Lista: só as primeiras 20 (o widget é um resumo).
       this.prisma.tenantLead.findMany({
         where: taskWhere,
-        select: SELLER_ROW_SELECT,
+        select: sellerRowSelect(user.tenantId),
         orderBy: [
           { expectedCloseDate: { sort: 'asc', nulls: 'last' } },
           { lastContactAt: { sort: 'asc', nulls: 'first' } },
@@ -364,13 +378,10 @@ export class DashboardService {
           dayMonth: true,
           lead: {
             select: {
+              personType: true,
               companyName: true,
               tradeName: true,
-              contacts: {
-                select: { name: true },
-                orderBy: [{ isPrimary: 'desc' }, { isDecisionMaker: 'desc' }],
-                take: 1,
-              },
+              contacts: principalContactSelect(user.tenantId),
             },
           },
         },
@@ -390,7 +401,7 @@ export class DashboardService {
 
     const todayTasks: TodayTaskEntry[] = taskRows.map((row) => ({
       tenant_lead_id: row.id,
-      company_name: row.lead.companyName ?? row.lead.tradeName,
+      company_name: leadDisplayName(row.lead),
       stage_name: row.stage?.name ?? null,
       reason: buildTaskReason(
         { lastContactAt: row.lastContactAt, expectedCloseDate: row.expectedCloseDate },
@@ -403,7 +414,7 @@ export class DashboardService {
       .filter(({ daysUntil }) => isWithinBirthdayWindow(daysUntil))
       .map(({ entry, daysUntil }) => ({
         lead_id: entry.leadId,
-        company_name: entry.lead.companyName ?? entry.lead.tradeName,
+        company_name: leadDisplayName(entry.lead),
         // Só o aniversário do sócio tem pessoa associada; o da empresa não.
         contact_name:
           entry.dateType === LeadSpecialDateType.ANIVERSARIO_SOCIO
@@ -477,7 +488,14 @@ export class DashboardService {
           id: true,
           status: true,
           createdAt: true,
-          lead: { select: { companyName: true, tradeName: true } },
+          lead: {
+            select: {
+              personType: true,
+              companyName: true,
+              tradeName: true,
+              contacts: principalContactSelect(user.tenantId),
+            },
+          },
         },
         orderBy: { createdAt: 'desc' },
         take: RECENT_CAPTURES_LIMIT,
@@ -495,7 +513,7 @@ export class DashboardService {
 
     const recent: RecentCaptureEntry[] = recentRows.map((row) => ({
       tenant_lead_id: row.id,
-      company_name: row.lead.companyName ?? row.lead.tradeName,
+      company_name: leadDisplayName(row.lead),
       created_at: row.createdAt,
       status: row.status,
     }));

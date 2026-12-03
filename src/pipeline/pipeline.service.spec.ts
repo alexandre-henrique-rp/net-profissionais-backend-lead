@@ -268,7 +268,31 @@ describe('PipelineService', () => {
   }
 
   describe('getPipeline', () => {
-    it('lead PF (CPF) sai com o nome do contato para o card mostrar', async () => {
+    it('devolve só dígitos mesmo quando o banco ainda guarda o CNPJ com máscara @spec:AC-306', async () => {
+      prisma.stage.findMany.mockResolvedValue([STAGE_PROPOSAL]);
+      prisma.tenantLead.findMany.mockResolvedValue([
+        pipelineRow({
+          stageId: STAGE_PROPOSAL_ID,
+          lead: {
+            personType: 'PJ',
+            companyName: 'Solar Tech',
+            tradeName: null,
+            cnpj: '33.456.789/0001-02',
+            cpf: null,
+            city: null,
+            state: null,
+            contacts: [],
+          },
+        }),
+      ]);
+
+      const resultado = await service.getPipeline(adminUser, {});
+      const card = resultado.stages.flatMap((group) => group.cards)[0];
+
+      expect(card.lead.cnpj).toBe('33456789000102');
+    });
+
+    it('lead PF (CPF) sai com o nome do contato para o card mostrar @spec:AC-309', async () => {
       prisma.stage.findMany.mockResolvedValue([STAGE_PROPOSAL]);
       prisma.tenantLead.findMany.mockResolvedValue([
         pipelineRow({

@@ -18,7 +18,7 @@ describe('só dígitos (CEP, telefone, documento)', () => {
     expect(digitsOrNull('01310-100')).toBe('01310100');
   });
 
-  it('PATCH /leads/:id grava CEP e telefone sem máscara', async () => {
+  it('PATCH /leads/:id grava CEP e telefone sem máscara @spec:AC-305', async () => {
     const dto = (await pipe.transform(
       {
         version: 1,
@@ -32,7 +32,7 @@ describe('só dígitos (CEP, telefone, documento)', () => {
     expect(dto.contacts?.[0].phone).toBe('11988887777');
   });
 
-  it('cadastro manual grava CEP sem máscara', async () => {
+  it('cadastro manual grava CEP sem máscara @spec:AC-305', async () => {
     const dto = (await pipe.transform(
       {
         person_type: 'PJ',

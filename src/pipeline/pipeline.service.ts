@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { digitsOrNull } from '../common/text/digits.js';
 import type { AuthUser } from '../common/auth/auth.types.js';
 import { BusinessException } from '../common/errors/business.exception.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -172,8 +173,8 @@ function toPipelineCard(row: PipelineRow, now: number): PipelineCard {
       person_type: row.lead.personType,
       company_name: row.lead.companyName,
       trade_name: row.lead.tradeName,
-      cnpj: row.lead.cnpj,
-      cpf: row.lead.cpf,
+      cnpj: digitsOrNull(row.lead.cnpj),
+      cpf: digitsOrNull(row.lead.cpf),
       contact_name: row.lead.contacts?.[0]?.name ?? null,
       city: row.lead.city,
       state: row.lead.state,
