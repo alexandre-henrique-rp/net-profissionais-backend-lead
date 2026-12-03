@@ -178,7 +178,7 @@ export class AgendaRemindersService {
         type: NOTIFICATION_TYPES.leadTaskDue,
         title: 'Tarefa vencida',
         body: `${tarefa.title} · ${nomeLead}`,
-        link: `/leads/${tarefa.tenantLeadId}`,
+        link: `/pipeline?lead=${tarefa.tenantLeadId}`,
       });
 
       await this.prisma.leadTask.update({

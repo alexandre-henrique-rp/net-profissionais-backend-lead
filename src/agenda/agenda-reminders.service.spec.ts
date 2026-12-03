@@ -247,7 +247,7 @@ describe('AgendaRemindersService', () => {
         userId: DONO_ID,
         type: NOTIFICATION_TYPES.leadTaskDue,
         title: 'Tarefa vencida',
-        link: `/leads/${LEAD_ID}`,
+        link: `/pipeline?lead=${LEAD_ID}`,
       }),
     );
     expect(prisma.leadTask.update).toHaveBeenCalledWith({

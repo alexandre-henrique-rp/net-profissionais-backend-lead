@@ -3,6 +3,7 @@ import { Transform, Type } from 'class-transformer';
 import {
   ArrayUnique,
   IsArray,
+  IsEnum,
   IsISO8601,
   IsOptional,
   IsString,
@@ -18,6 +19,9 @@ import {
  * O instante vai em **ISO 8601 com fuso** (`2026-11-28T14:00:00.000Z`): o
  * backend guarda em UTC e o frontend exibe em America/Sao_Paulo (ADR-007).
  */
+export const AGENDA_PRIORITIES = ['NORMAL', 'ATENCAO', 'URGENTE'] as const;
+export type AgendaPriorityValue = (typeof AGENDA_PRIORITIES)[number];
+
 export class CreateAgendaEventDto {
   @ApiProperty({ example: 'Reunião com Solar Villa', maxLength: 120 })
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
@@ -47,6 +51,11 @@ export class CreateAgendaEventDto {
   @IsUrl({ protocols: ['http', 'https'], require_protocol: true })
   @MaxLength(500)
   video_url?: string | null;
+
+  @ApiPropertyOptional({ enum: AGENDA_PRIORITIES, example: 'NORMAL' })
+  @IsOptional()
+  @IsEnum(AGENDA_PRIORITIES)
+  priority?: AgendaPriorityValue;
 
   @ApiProperty({ example: '2026-11-28T17:00:00.000Z' })
   @IsISO8601()
@@ -105,6 +114,11 @@ export class UpdateAgendaEventDto {
   @IsUrl({ protocols: ['http', 'https'], require_protocol: true })
   @MaxLength(500)
   video_url?: string | null;
+
+  @ApiPropertyOptional({ enum: AGENDA_PRIORITIES, example: 'NORMAL' })
+  @IsOptional()
+  @IsEnum(AGENDA_PRIORITIES)
+  priority?: AgendaPriorityValue;
 
   @ApiPropertyOptional({ example: '2026-11-28T17:00:00.000Z' })
   @IsOptional()

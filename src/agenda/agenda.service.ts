@@ -57,6 +57,7 @@ export interface AgendaEventResponse {
   description: string | null;
   location: string | null;
   video_url: string | null;
+  priority: 'NORMAL' | 'ATENCAO' | 'URGENTE';
   starts_at: Date;
   ends_at: Date;
   /** Dono do evento — a cor do evento é a dele. */
@@ -193,6 +194,7 @@ export class AgendaService {
         description: dto.description ?? null,
         location: dto.location ?? null,
         videoUrl: dto.video_url ?? null,
+        priority: dto.priority ?? 'NORMAL',
         startsAt: inicio,
         endsAt: fim,
         participants: {
@@ -245,6 +247,7 @@ export class AgendaService {
           : {}),
         ...(dto.location !== undefined ? { location: dto.location } : {}),
         ...(dto.video_url !== undefined ? { videoUrl: dto.video_url } : {}),
+        ...(dto.priority !== undefined ? { priority: dto.priority } : {}),
         ...(dto.starts_at !== undefined ? { startsAt: inicio } : {}),
         ...(dto.ends_at !== undefined ? { endsAt: fim } : {}),
         ...(dto.tenant_lead_id !== undefined
@@ -436,6 +439,7 @@ function toAgendaEventResponse(evento: {
   description: string | null;
   location: string | null;
   videoUrl: string | null;
+  priority: 'NORMAL' | 'ATENCAO' | 'URGENTE';
   startsAt: Date;
   endsAt: Date;
   tenantLeadId: string | null;
@@ -455,6 +459,7 @@ function toAgendaEventResponse(evento: {
     description: evento.description,
     location: evento.location,
     video_url: evento.videoUrl,
+    priority: evento.priority,
     starts_at: evento.startsAt,
     ends_at: evento.endsAt,
     owner: {
