@@ -14,6 +14,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
+import { stripNonDigits } from '../../common/text/digits.js';
 import {
   CompanySize,
   LeadSpecialDateType,
@@ -21,9 +22,7 @@ import {
 } from '../../generated/prisma/client.js';
 
 /** Só os dígitos do telefone — aceita a máscara que o vendedor digita. */
-function digitos(value: unknown): unknown {
-  return typeof value === 'string' ? value.replace(/\D/g, '') : value;
-}
+const digitos = stripNonDigits;
 
 /**
  * Dados fiscais e de endereço do lead — a aba "Empresa e fiscal" do diálogo
@@ -54,11 +53,11 @@ export class UpdateLeadCompanyDto {
   @MaxLength(20)
   primary_cnae?: string;
 
-  @ApiPropertyOptional({ example: '01310-100', maxLength: 9 })
-  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @ApiPropertyOptional({ example: '01310100', maxLength: 8, description: 'CEP só com dígitos.' })
+  @Transform(({ value }) => stripNonDigits(value))
   @IsOptional()
   @IsString()
-  @MaxLength(9)
+  @MaxLength(8)
   postal_code?: string;
 
   @ApiPropertyOptional({ example: 'Av. Paulista', maxLength: 160 })

@@ -11,7 +11,10 @@ import { Prisma, type TenantLeadStatus } from '../generated/prisma/client.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
 import { CommercialTermsDto } from './dto/commercial-terms.dto.js';
 import { MoveStageDto } from './dto/move-stage.dto.js';
-import { PipelineEventsService, type PipelineLeadMovedEvent } from './pipeline-events.service.js';
+import {
+  PipelineEventsService,
+  type PipelineLeadMovedEvent,
+} from './pipeline-events.service.js';
 import { PipelineService } from './pipeline.service.js';
 import type { StagesService } from '../stages/stages.service.js';
 
@@ -104,11 +107,14 @@ function pipelineRow(overrides: Record<string, unknown> = {}) {
     createdAt: new Date('2026-01-01T00:00:00.000Z'),
     updatedAt: new Date('2026-01-01T00:00:00.000Z'),
     lead: {
+      personType: 'PJ',
       companyName: 'Solar Tech Engenharia LTDA',
       tradeName: 'Solar Tech',
       cnpj: '33456789000102',
+      cpf: null,
       city: 'Belo Horizonte',
       state: 'MG',
+      contacts: [],
     },
     assignedUser: { id: USER_ID, name: 'Ana Vendas' },
     ...overrides,
@@ -245,17 +251,66 @@ describe('PipelineService', () => {
   });
 
   /** Arruma a escrita: card atual, etapa de destino e retorno atualizado. */
-  function arrangeWrite(options: {
-    current?: Record<string, unknown>;
-    targetStage?: Record<string, unknown>;
-    updated?: Record<string, unknown>;
-  } = {}) {
+  function arrangeWrite(
+    options: {
+      current?: Record<string, unknown>;
+      targetStage?: Record<string, unknown>;
+      updated?: Record<string, unknown>;
+    } = {},
+  ) {
     prisma.tenantLead.findFirst.mockResolvedValue(currentLead(options.current));
-    prisma.stage.findFirst.mockResolvedValue(options.targetStage ?? STAGE_PROPOSAL);
-    tx.tenantLead.findFirstOrThrow.mockResolvedValue(pipelineRow(options.updated));
+    prisma.stage.findFirst.mockResolvedValue(
+      options.targetStage ?? STAGE_PROPOSAL,
+    );
+    tx.tenantLead.findFirstOrThrow.mockResolvedValue(
+      pipelineRow(options.updated),
+    );
   }
 
   describe('getPipeline', () => {
+    it('lead PF (CPF) sai com o nome do contato para o card mostrar', async () => {
+      prisma.stage.findMany.mockResolvedValue([STAGE_PROPOSAL]);
+      prisma.tenantLead.findMany.mockResolvedValue([
+        pipelineRow({
+          stageId: STAGE_PROPOSAL_ID,
+          lead: {
+            personType: 'PF',
+            companyName: null,
+            tradeName: null,
+            cnpj: null,
+            cpf: '12345678901',
+            city: null,
+            state: null,
+            contacts: [{ name: 'Maria da Silva' }],
+          },
+        }),
+      ]);
+
+      const resultado = await service.getPipeline(adminUser, {});
+      const card = resultado.stages.flatMap((group) => group.cards)[0];
+      expect(card).toBeDefined();
+
+      expect(card.lead).toMatchObject({
+        person_type: 'PF',
+        company_name: null,
+        cpf: '12345678901',
+        contact_name: 'Maria da Silva',
+      });
+      expect(prisma.tenantLead.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          include: expect.objectContaining({
+            lead: {
+              select: expect.objectContaining({
+                contacts: expect.objectContaining({
+                  where: { tenantId: adminUser.tenantId },
+                }),
+              }),
+            },
+          }),
+        }),
+      );
+    });
+
     it('agrupa pela etapa do padrão o card que está numa coluna pessoal @spec:AC-261', async () => {
       prisma.stage.findMany.mockResolvedValue([STAGE_PROPOSAL]);
       prisma.tenantLead.findMany.mockResolvedValue([
@@ -308,7 +363,11 @@ describe('PipelineService', () => {
     });
 
     it('devolve todas as etapas do tenant, inclusive vazias, ordenadas por position @spec:AC-084', async () => {
-      prisma.stage.findMany.mockResolvedValue([STAGE_NEW, STAGE_QUAL, STAGE_LOST]);
+      prisma.stage.findMany.mockResolvedValue([
+        STAGE_NEW,
+        STAGE_QUAL,
+        STAGE_LOST,
+      ]);
       prisma.tenantLead.findMany.mockResolvedValue([
         pipelineRow({
           stageId: STAGE_NEW_ID,
@@ -336,7 +395,11 @@ describe('PipelineService', () => {
         '7_perdido',
       ]);
       // A coluna do meio não tem card, mas continua no funil.
-      expect(result.stages[1]).toMatchObject({ cards: [], count: 0, total_value: 0 });
+      expect(result.stages[1]).toMatchObject({
+        cards: [],
+        count: 0,
+        total_value: 0,
+      });
       expect(result.stages[0].count).toBe(1);
       expect(result.stages[0].total_value).toBe(10000);
     });
@@ -505,7 +568,10 @@ describe('PipelineService', () => {
     it('emite o evento do funil para o tenant da sessão @spec:AC-098', async () => {
       arrangeWrite();
 
-      await service.moveStage(adminUser, TENANT_LEAD_ID, { new_stage: '4_proposta', version: 3 });
+      await service.moveStage(adminUser, TENANT_LEAD_ID, {
+        new_stage: '4_proposta',
+        version: 3,
+      });
 
       expect(emitSpy).toHaveBeenCalledWith({
         tenantId: TENANT_ID,
@@ -520,7 +586,10 @@ describe('PipelineService', () => {
       tx.tenantLead.updateMany.mockResolvedValue({ count: 0 });
 
       await expectBusinessError(
-        service.moveStage(adminUser, TENANT_LEAD_ID, { new_stage: '4_proposta', version: 3 }),
+        service.moveStage(adminUser, TENANT_LEAD_ID, {
+          new_stage: '4_proposta',
+          version: 3,
+        }),
         409,
         'VERSION_CONFLICT',
       );
@@ -538,7 +607,9 @@ describe('PipelineService', () => {
         expected_version: 3,
       });
 
-      expect(tx.tenantLead.updateMany.mock.calls[0][0].where).toMatchObject({ version: 3 });
+      expect(tx.tenantLead.updateMany.mock.calls[0][0].where).toMatchObject({
+        version: 3,
+      });
     });
 
     it('o expected_version sobrevive ao whitelist do ValidationPipe', async () => {
@@ -547,14 +618,20 @@ describe('PipelineService', () => {
         MoveStageDto,
       );
 
-      expect(dto).toMatchObject({ new_stage: '4_proposta', expected_version: 3 });
+      expect(dto).toMatchObject({
+        new_stage: '4_proposta',
+        expected_version: 3,
+      });
     });
 
     it('mover para a etapa de perda sem motivo responde 422 LOSS_REASON_REQUIRED @spec:AC-090', async () => {
       arrangeWrite({ targetStage: STAGE_LOST });
 
       await expectBusinessError(
-        service.moveStage(adminUser, TENANT_LEAD_ID, { new_stage: '7_perdido', version: 3 }),
+        service.moveStage(adminUser, TENANT_LEAD_ID, {
+          new_stage: '7_perdido',
+          version: 3,
+        }),
         422,
         'LOSS_REASON_REQUIRED',
       );
@@ -578,17 +655,25 @@ describe('PipelineService', () => {
         lossReasonCode: 'concorrencia',
         lossReasonNotes: 'Cliente fechou em 12x sem juros.',
       });
-      expect(tx.leadTimelineNote.create.mock.calls[0][0].data.content).toContain(
-        'Fechou com Concorrente',
-      );
+      expect(
+        tx.leadTimelineNote.create.mock.calls[0][0].data.content,
+      ).toContain('Fechou com Concorrente');
     });
 
     it('sair da etapa de perda limpa o motivo e devolve o lead ao Pool quando não há responsável @spec:AC-091', async () => {
       arrangeWrite({
-        current: { status: 'LOST', assignedUserId: null, stage: STAGE_LOST, stageId: STAGE_LOST_ID },
+        current: {
+          status: 'LOST',
+          assignedUserId: null,
+          stage: STAGE_LOST,
+          stageId: STAGE_LOST_ID,
+        },
       });
 
-      await service.moveStage(adminUser, TENANT_LEAD_ID, { new_stage: '4_proposta', version: 3 });
+      await service.moveStage(adminUser, TENANT_LEAD_ID, {
+        new_stage: '4_proposta',
+        version: 3,
+      });
 
       expect(tx.tenantLead.updateMany.mock.calls[0][0].data).toMatchObject({
         lossReasonCode: null,
@@ -602,7 +687,10 @@ describe('PipelineService', () => {
         current: { status: 'LOST', assignedUserId: USER_ID, stage: STAGE_LOST },
       });
 
-      await service.moveStage(adminUser, TENANT_LEAD_ID, { new_stage: '4_proposta', version: 3 });
+      await service.moveStage(adminUser, TENANT_LEAD_ID, {
+        new_stage: '4_proposta',
+        version: 3,
+      });
 
       expect(tx.tenantLead.updateMany.mock.calls[0][0].data).toMatchObject({
         status: 'CLAIMED',
@@ -613,7 +701,10 @@ describe('PipelineService', () => {
       arrangeWrite({ current: { assignedUserId: OTHER_USER_ID } });
 
       await expectBusinessError(
-        service.moveStage(sellerUser, TENANT_LEAD_ID, { new_stage: '4_proposta', version: 3 }),
+        service.moveStage(sellerUser, TENANT_LEAD_ID, {
+          new_stage: '4_proposta',
+          version: 3,
+        }),
         403,
         'FORBIDDEN',
       );
@@ -623,7 +714,10 @@ describe('PipelineService', () => {
 
     it('id fora do formato UUID responde 404 LEAD_NOT_FOUND', async () => {
       await expectBusinessError(
-        service.moveStage(adminUser, 'nao-e-uuid', { new_stage: '4_proposta', version: 3 }),
+        service.moveStage(adminUser, 'nao-e-uuid', {
+          new_stage: '4_proposta',
+          version: 3,
+        }),
         404,
         'LEAD_NOT_FOUND',
       );
@@ -636,7 +730,10 @@ describe('PipelineService', () => {
       prisma.stage.findFirst.mockResolvedValue(null);
 
       await expectBusinessError(
-        service.moveStage(adminUser, TENANT_LEAD_ID, { new_stage: '9_inexistente', version: 3 }),
+        service.moveStage(adminUser, TENANT_LEAD_ID, {
+          new_stage: '9_inexistente',
+          version: 3,
+        }),
         422,
         'INVALID_STAGE_TRANSITION',
       );
@@ -646,14 +743,18 @@ describe('PipelineService', () => {
       arrangeWrite();
 
       await expectBusinessError(
-        service.moveStage(adminUser, TENANT_LEAD_ID, { new_stage: '4_proposta' }),
+        service.moveStage(adminUser, TENANT_LEAD_ID, {
+          new_stage: '4_proposta',
+        }),
         400,
         'VALIDATION_ERROR',
       );
     });
 
     it('devolve ticket_value como number', async () => {
-      arrangeWrite({ updated: { ticketValue: new Prisma.Decimal('42000.00') } });
+      arrangeWrite({
+        updated: { ticketValue: new Prisma.Decimal('42000.00') },
+      });
 
       const card = await service.moveStage(adminUser, TENANT_LEAD_ID, {
         new_stage: '4_proposta',
@@ -667,17 +768,26 @@ describe('PipelineService', () => {
 
   describe('updateCommercialTerms', () => {
     it('persiste os termos, incrementa a versão e registra a timeline @spec:AC-092', async () => {
-      arrangeWrite({ updated: { ticketValue: new Prisma.Decimal('42000.00') } });
-
-      const card = await service.updateCommercialTerms(adminUser, TENANT_LEAD_ID, {
-        version: 3,
-        ticket_value: 42000,
-        close_probability_percentage: 70,
-        expected_close_date: '2027-11-15',
-        proposal_scope: 'Sistema solar de 50kWp',
+      arrangeWrite({
+        updated: { ticketValue: new Prisma.Decimal('42000.00') },
       });
 
-      const data = tx.tenantLead.updateMany.mock.calls[0][0].data as Record<string, unknown>;
+      const card = await service.updateCommercialTerms(
+        adminUser,
+        TENANT_LEAD_ID,
+        {
+          version: 3,
+          ticket_value: 42000,
+          close_probability_percentage: 70,
+          expected_close_date: '2027-11-15',
+          proposal_scope: 'Sistema solar de 50kWp',
+        },
+      );
+
+      const data = tx.tenantLead.updateMany.mock.calls[0][0].data as Record<
+        string,
+        unknown
+      >;
 
       expect(data).toMatchObject({
         ticketValue: 42000,
@@ -686,9 +796,14 @@ describe('PipelineService', () => {
         version: { increment: 1 },
       });
       expect(data.expectedCloseDate).toBeInstanceOf(Date);
-      expect((data.expectedCloseDate as Date).toISOString()).toBe('2027-11-15T00:00:00.000Z');
+      expect((data.expectedCloseDate as Date).toISOString()).toBe(
+        '2027-11-15T00:00:00.000Z',
+      );
 
-      const note = tx.leadTimelineNote.create.mock.calls[0][0].data as Record<string, unknown>;
+      const note = tx.leadTimelineNote.create.mock.calls[0][0].data as Record<
+        string,
+        unknown
+      >;
 
       expect(note.title).toBe('Termos comerciais atualizados');
       expect(note.content).toContain('probabilidade de 70%');
@@ -740,7 +855,10 @@ describe('PipelineService', () => {
     });
 
     it('o ValidationPipe recusa ticket_value negativo', async () => {
-      await expectValidation400({ version: 3, ticket_value: -100 }, CommercialTermsDto);
+      await expectValidation400(
+        { version: 3, ticket_value: -100 },
+        CommercialTermsDto,
+      );
     });
 
     it('VENDEDOR não altera termos de card de outro vendedor (403 FORBIDDEN)', async () => {
@@ -798,12 +916,15 @@ describe('PipelineService', () => {
         userId: USER_ID,
         title: 'Etapa alterada para Perdido',
       });
-      expect(tx.leadTimelineNote.create.mock.calls[0][0].data.content).toContain(
-        'Preço Alto / Fora do Orçamento do Cliente',
-      );
+      expect(
+        tx.leadTimelineNote.create.mock.calls[0][0].data.content,
+      ).toContain('Preço Alto / Fora do Orçamento do Cliente');
       expect(card.status).toBe('LOST');
       expect(emitSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ tenantId: TENANT_ID, stageId: STAGE_LOST_ID }),
+        expect.objectContaining({
+          tenantId: TENANT_ID,
+          stageId: STAGE_LOST_ID,
+        }),
       );
     });
 
@@ -815,7 +936,9 @@ describe('PipelineService', () => {
         loss_reason_code: 'timing',
       });
 
-      expect(tx.tenantLead.updateMany.mock.calls[0][0].where).toMatchObject({ version: 3 });
+      expect(tx.tenantLead.updateMany.mock.calls[0][0].where).toMatchObject({
+        version: 3,
+      });
     });
 
     it('motivo fora do catálogo responde 422 LOSS_REASON_REQUIRED sem tocar no banco', async () => {
@@ -835,7 +958,10 @@ describe('PipelineService', () => {
     });
 
     it('VENDEDOR não marca como perdido card de outro vendedor (403 FORBIDDEN)', async () => {
-      arrangeWrite({ current: { assignedUserId: OTHER_USER_ID }, targetStage: STAGE_LOST });
+      arrangeWrite({
+        current: { assignedUserId: OTHER_USER_ID },
+        targetStage: STAGE_LOST,
+      });
 
       await expectBusinessError(
         service.markAsLost(sellerUser, TENANT_LEAD_ID, {
@@ -866,7 +992,9 @@ describe('PipelineService', () => {
   describe('PipelineEventsService', () => {
     it('entrega o evento apenas para o stream do tenant certo', () => {
       const received: PipelineLeadMovedEvent[] = [];
-      const subscription = events.stream(TENANT_ID).subscribe((event) => received.push(event));
+      const subscription = events
+        .stream(TENANT_ID)
+        .subscribe((event) => received.push(event));
 
       events.emit({
         tenantId: OTHER_TENANT_ID,

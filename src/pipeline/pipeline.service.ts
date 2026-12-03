@@ -6,7 +6,10 @@ import { TenantLeadStatus, type Prisma } from '../generated/prisma/client.js';
 import type { CommercialTermsDto } from './dto/commercial-terms.dto.js';
 import type { MarkAsLostDto } from './dto/mark-as-lost.dto.js';
 import type { MoveStageDto } from './dto/move-stage.dto.js';
-import type { PipelineOrderBy, PipelineQueryDto } from './dto/pipeline-query.dto.js';
+import type {
+  PipelineOrderBy,
+  PipelineQueryDto,
+} from './dto/pipeline-query.dto.js';
 import { lossReasonLabel, normalizeLossReasonCode } from './loss-reasons.js';
 import { PipelineEventsService } from './pipeline-events.service.js';
 import { StagesService } from '../stages/stages.service.js';
@@ -15,22 +18,41 @@ import { StagesService } from '../stages/stages.service.js';
 const STAGNANT_ALERT_MS = 48 * 60 * 60 * 1000;
 
 /** O card carrega só o necessário para desenhar a coluna do Kanban. */
-const PIPELINE_INCLUDE = {
-  lead: {
-    select: {
-      companyName: true,
-      tradeName: true,
-      cnpj: true,
-      city: true,
-      state: true,
+function pipelineInclude(tenantId: string) {
+  return {
+    lead: {
+      select: {
+        personType: true,
+        companyName: true,
+        tradeName: true,
+        cnpj: true,
+        cpf: true,
+        city: true,
+        state: true,
+        // Lead PF não tem razão social nem fantasia: o card mostra o contato.
+        // Contato é dado do tenant (LGPD): nunca de outra corporação.
+        contacts: {
+          where: { tenantId },
+          orderBy: [
+            { isPrimary: 'desc' as const },
+            { createdAt: 'asc' as const },
+          ],
+          take: 1,
+          select: { name: true },
+        },
+      },
     },
-  },
-  assignedUser: { select: { id: true, name: true } },
-  stage: { select: { id: true, code: true, ownerId: true, canonicalCode: true } },
-} as const;
+    assignedUser: { select: { id: true, name: true } },
+    stage: {
+      select: { id: true, code: true, ownerId: true, canonicalCode: true },
+    },
+  };
+}
 
 /** Linha do funil com as relações do card resolvidas. */
-type PipelineRow = Prisma.TenantLeadGetPayload<{ include: typeof PIPELINE_INCLUDE }>;
+type PipelineRow = Prisma.TenantLeadGetPayload<{
+  include: ReturnType<typeof pipelineInclude>;
+}>;
 
 /** Etapa como o Kanban a desenha (cabeçalho da coluna). */
 export interface PipelineStageSummary {
@@ -44,9 +66,13 @@ export interface PipelineStageSummary {
 
 /** Empresa exibida no card. */
 export interface PipelineLeadSummary {
+  person_type: string;
   company_name: string | null;
   trade_name: string | null;
   cnpj: string | null;
+  cpf: string | null;
+  /** Contato principal do tenant — o nome de exibição do lead PF. */
+  contact_name: string | null;
   city: string | null;
   state: string | null;
 }
@@ -108,7 +134,9 @@ function formatBrl(value: number): string {
 
 /** Soma valores monetários sem herdar o ruído de ponto flutuante. */
 function sumMoney(values: number[]): number {
-  return Math.round(values.reduce((total, value) => total + value, 0) * 100) / 100;
+  return (
+    Math.round(values.reduce((total, value) => total + value, 0) * 100) / 100
+  );
 }
 
 /**
@@ -141,9 +169,12 @@ function toPipelineCard(row: PipelineRow, now: number): PipelineCard {
     stage_id: row.stageId,
     status: row.status,
     lead: {
+      person_type: row.lead.personType,
       company_name: row.lead.companyName,
       trade_name: row.lead.tradeName,
       cnpj: row.lead.cnpj,
+      cpf: row.lead.cpf,
+      contact_name: row.lead.contacts?.[0]?.name ?? null,
       city: row.lead.city,
       state: row.lead.state,
     },
@@ -169,7 +200,10 @@ function toPipelineCard(row: PipelineRow, now: number): PipelineCard {
  * isso o alias precisa estar declarado: sem ele o lock otimista ficava
  * silenciosamente desligado quando o cliente seguia a especificação.
  */
-function resolveVersion(dto: { version?: number; expected_version?: number }): number {
+function resolveVersion(dto: {
+  version?: number;
+  expected_version?: number;
+}): number {
   const version = dto.version ?? dto.expected_version;
 
   if (version === undefined) {
@@ -189,7 +223,10 @@ function orderByFor(
 ): Prisma.TenantLeadOrderByWithRelationInput[] {
   switch (orderBy) {
     case 'ticket_asc':
-      return [{ ticketValue: { sort: 'asc', nulls: 'last' } }, { createdAt: 'desc' }];
+      return [
+        { ticketValue: { sort: 'asc', nulls: 'last' } },
+        { createdAt: 'desc' },
+      ];
     case 'created_at_desc':
       return [{ createdAt: 'desc' }];
     case 'close_date_asc':
@@ -204,7 +241,10 @@ function orderByFor(
       ];
     case 'ticket_desc':
     default:
-      return [{ ticketValue: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }];
+      return [
+        { ticketValue: { sort: 'desc', nulls: 'last' } },
+        { createdAt: 'desc' },
+      ];
   }
 }
 
@@ -223,7 +263,10 @@ export class PipelineService {
   ) {}
 
   /** `GET /leads/pipeline` — funil agrupado nas etapas, com somatórios. */
-  async getPipeline(user: AuthUser, query: PipelineQueryDto): Promise<PipelineResult> {
+  async getPipeline(
+    user: AuthUser,
+    query: PipelineQueryDto,
+  ): Promise<PipelineResult> {
     const where = this.buildWhere(user, query);
     const stageCode =
       query.stage && query.stage !== 'all' ? query.stage : undefined;
@@ -248,7 +291,7 @@ export class PipelineService {
       }),
       this.prisma.tenantLead.findMany({
         where,
-        include: PIPELINE_INCLUDE,
+        include: pipelineInclude(user.tenantId),
         orderBy: orderByFor(query.order_by),
       }),
     ]);
@@ -276,7 +319,9 @@ export class PipelineService {
           continue;
         }
 
-        const canonica = stages.find((item) => item.code === stage.canonicalCode);
+        const canonica = stages.find(
+          (item) => item.code === stage.canonicalCode,
+        );
 
         if (!canonica) {
           cardsSemAncora.push(card);
@@ -456,7 +501,8 @@ export class PipelineService {
 
     // A especificação do modal usa `close_probability_percentage`; o contrato
     // da API usa `close_probability`. Os dois apontam para o mesmo campo.
-    const probability = dto.close_probability ?? dto.close_probability_percentage;
+    const probability =
+      dto.close_probability ?? dto.close_probability_percentage;
 
     const data: Prisma.TenantLeadUncheckedUpdateManyInput = {
       version: { increment: 1 },
@@ -498,7 +544,8 @@ export class PipelineService {
       version: resolveVersion(dto),
       data,
       title: 'Termos comerciais atualizados',
-      content: parts.length > 0 ? parts.join(' · ') : 'Termos comerciais atualizados.',
+      content:
+        parts.length > 0 ? parts.join(' · ') : 'Termos comerciais atualizados.',
       noteType: 'NOTE',
     });
 
@@ -592,7 +639,7 @@ export class PipelineService {
       // refactor que reordene as chamadas.
       return tx.tenantLead.findFirstOrThrow({
         where: { id: tenantLeadId, tenantId: user.tenantId },
-        include: PIPELINE_INCLUDE,
+        include: pipelineInclude(user.tenantId),
       });
     });
   }
@@ -618,10 +665,7 @@ export class PipelineService {
       conditions.push({ assignedUserId: user.userId });
     } else if (query.assigned_user_id === 'me') {
       conditions.push({ assignedUserId: user.userId });
-    } else if (
-      query.assigned_user_id &&
-      query.assigned_user_id !== 'all'
-    ) {
+    } else if (query.assigned_user_id && query.assigned_user_id !== 'all') {
       conditions.push({ assignedUserId: query.assigned_user_id });
     }
 
@@ -685,7 +729,10 @@ export class PipelineService {
   }
 
   /** Vendedor só mexe no que é dele; Admin e Captador mexem no tenant. */
-  private assertCanActOnLead(user: AuthUser, assignedUserId: string | null): void {
+  private assertCanActOnLead(
+    user: AuthUser,
+    assignedUserId: string | null,
+  ): void {
     if (user.operationalRole === 'VENDEDOR' && assignedUserId !== user.userId) {
       throw new BusinessException(
         403,
@@ -783,7 +830,11 @@ export class PipelineService {
     const todayKey = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
     // `AAAA-MM-DD` foi parseado como UTC; ISO completo precisa do dia local.
     const targetKey = isDateOnly
-      ? Date.UTC(parsed.getUTCFullYear(), parsed.getUTCMonth(), parsed.getUTCDate())
+      ? Date.UTC(
+          parsed.getUTCFullYear(),
+          parsed.getUTCMonth(),
+          parsed.getUTCDate(),
+        )
       : Date.UTC(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
 
     if (targetKey < todayKey) {

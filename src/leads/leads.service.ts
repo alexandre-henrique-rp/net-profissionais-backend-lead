@@ -29,6 +29,7 @@ import type {
 import type { PoolQueryDto } from './dto/pool-query.dto.js';
 import { deriveSectorFromCnae } from './cnae-sector.js';
 import { DAILY_CLAIM_LIMIT, LEAD_ERROR_CODES } from './leads.constants.js';
+import { digitsOrNull } from '../common/text/digits.js';
 import {
   tenantLeadInclude,
   toTenantLeadResponse,
@@ -98,9 +99,7 @@ export interface PoolResponse {
 
 /** Só os dígitos do documento; o DTO já garantiu o tamanho. */
 function normalizeDocument(value?: string): string | null {
-  const digits = value?.replace(/\D/g, '') ?? '';
-
-  return digits.length > 0 ? digits : null;
+  return digitsOrNull(value);
 }
 
 /** Início do dia corrente — janela da cota de captação. */
@@ -121,7 +120,8 @@ function buildLeadPatch(dto: CreateManualLeadDto): LeadScalarPatch {
     patch.cnaeDescription = dto.cnae_description;
   if (dto.capital_social !== undefined)
     patch.capitalSocial = dto.capital_social;
-  if (dto.postal_code !== undefined) patch.postalCode = dto.postal_code;
+  if (dto.postal_code !== undefined)
+    patch.postalCode = digitsOrNull(dto.postal_code) ?? undefined;
   if (dto.street !== undefined) patch.street = dto.street;
   if (dto.number !== undefined) patch.number = dto.number;
   if (dto.complement !== undefined) patch.complement = dto.complement;
@@ -184,7 +184,7 @@ function toContactsData(
     tenantId,
     name: contact.name,
     role: contact.role ?? null,
-    phone: contact.phone ?? null,
+    phone: digitsOrNull(contact.phone),
     email: contact.email ?? null,
     birthday: contact.birthday ? new Date(contact.birthday) : null,
     isPrimary: contact.is_primary ?? false,

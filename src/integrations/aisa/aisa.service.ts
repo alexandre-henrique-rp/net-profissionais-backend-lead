@@ -33,6 +33,7 @@ import {
 import type { ImportAisaLeadsDto } from './dto/import-aisa-leads.dto.js';
 import type { SearchAisaLeadsDto } from './dto/search-aisa-leads.dto.js';
 import type { UpdateAisaConfigDto } from './dto/update-aisa-config.dto.js';
+import { digitsOrNull } from '../../common/text/digits.js';
 
 const TENANT_CONFIG_SELECT = {
   id: true,
@@ -321,7 +322,7 @@ export class AisaService {
               primaryCnae: enriched?.primaryCnae ?? null,
               cnaeDescription: enriched?.cnaeDescription ?? null,
               capitalSocial: enriched?.capitalSocial ?? null,
-              postalCode: enriched?.postalCode ?? null,
+              postalCode: digitsOrNull(enriched?.postalCode),
               street: enriched?.street ?? null,
               number: enriched?.number ?? null,
               complement: enriched?.complement ?? null,
@@ -424,7 +425,7 @@ export class AisaService {
                 leadId,
                 name: item.contact.name?.trim() || 'Contato Comercial',
                 role: item.contact.role?.trim() || null,
-                phone: item.contact.phone?.trim() || null,
+                phone: digitsOrNull(item.contact.phone),
                 email: item.contact.email?.trim() || null,
                 isPrimary: true,
                 isDecisionMaker: true,

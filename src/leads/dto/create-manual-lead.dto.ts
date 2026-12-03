@@ -42,6 +42,7 @@ export class ManualLeadContactDto {
   role?: string;
 
   @ApiPropertyOptional({ example: '31988887777' })
+  @Transform(({ value }) => digitsOnly(value))
   @IsOptional()
   @IsString()
   @MaxLength(20)
@@ -160,10 +161,11 @@ export class CreateManualLeadDto {
   @Min(0)
   capital_social?: number;
 
-  @ApiPropertyOptional({ example: '30130-110' })
+  @ApiPropertyOptional({ example: '30130110', description: 'CEP só com dígitos.' })
+  @Transform(({ value }) => digitsOnly(value))
   @IsOptional()
   @IsString()
-  @MaxLength(9)
+  @MaxLength(8)
   postal_code?: string;
 
   @ApiPropertyOptional({ example: 'Av. Afonso Pena' })
