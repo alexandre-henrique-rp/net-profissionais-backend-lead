@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { leadDisplayName } from './lead-name.js';
 
 describe('nome de exibição do lead (Dashboard)', () => {
-  it('PJ mostra a razão social e, sem ela, a fantasia @spec:AC-310', () => {
+  it('PJ mostra a fantasia e, sem ela, a razão social @spec:AC-310', () => {
     expect(
       leadDisplayName({
         personType: 'PJ',
@@ -10,14 +10,14 @@ describe('nome de exibição do lead (Dashboard)', () => {
         tradeName: 'Solar Tech',
         contacts: [{ name: 'Ana' }],
       }),
-    ).toBe('Solar Tech Engenharia LTDA');
+    ).toBe('Solar Tech');
     expect(
       leadDisplayName({
         personType: 'PJ',
-        companyName: '  ',
-        tradeName: 'Solar Tech',
+        companyName: 'Solar Tech Engenharia LTDA',
+        tradeName: '  ',
       }),
-    ).toBe('Solar Tech');
+    ).toBe('Solar Tech Engenharia LTDA');
   });
 
   it('PF (CPF) mostra o nome do contato @spec:AC-309', () => {

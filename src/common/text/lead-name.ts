@@ -1,8 +1,7 @@
 /**
  * Nome de exibição do lead nas listas do Dashboard.
  *
- * Pessoa jurídica: razão social, senão fantasia (a mesma ordem do card e da
- * gaveta). Pessoa física (CPF) não tem
+ * Pessoa jurídica: nome fantasia, senão razão social (pedido do cliente). Pessoa física (CPF) não tem
  * nenhum dos dois, então mostra o nome do contato principal.
  */
 export interface LeadNameSource {
@@ -21,7 +20,7 @@ function text(value: string | null | undefined): string | null {
 
 export function leadDisplayName(lead: LeadNameSource): string | null {
   const contact = text(lead.contacts?.[0]?.name);
-  const empresa = text(lead.companyName) ?? text(lead.tradeName);
+  const empresa = text(lead.tradeName) ?? text(lead.companyName);
 
   return lead.personType === 'PF' ? (contact ?? empresa) : (empresa ?? contact);
 }
