@@ -31,6 +31,10 @@ import {
 } from './lead-detail.mapper.js';
 
 /** Texto padrão da nota quando o vendedor devolve o lead sem justificar. */
+/** UUID em qualquer versão: o Prisma lança erro (500) se a coluna `uuid` receber outro formato. */
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const DEFAULT_UNLINK_REASON =
   'Vendedor se desvinculou do lead. Devolvido ao Pool para redistribuição.';
 
@@ -147,6 +151,16 @@ export class LeadDetailService {
   ): Promise<TimelineNoteResponse> {
     const row = await this.findDetail(tenantLeadId, user.tenantId);
     this.assertCanRead(user, row.assignedUserId);
+
+    // Id que nem é UUID não pode existir: responde 404 em vez de deixar o
+    // Prisma estourar a conversão e virar 500.
+    if (!UUID_PATTERN.test(noteId)) {
+      throw new BusinessException(
+        404,
+        LEAD_DETAIL_ERROR_CODES.timelineNoteNotFound,
+        'Anotação não encontrada nesta ficha.',
+      );
+    }
 
     const note = await this.prisma.leadTimelineNote.findFirst({
       where: {

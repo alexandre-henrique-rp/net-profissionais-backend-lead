@@ -741,6 +741,21 @@ describe('LeadDetailService', () => {
         'NOTE_NOT_FOUND',
       );
     });
+
+    it('responde 404 (e não 500) quando o id da anotação não é UUID @spec:AC-275', async () => {
+      await expectBusinessError(
+        service.updateTimelineNote(
+          TENANT_LEAD_ID,
+          'recent-1796301036734',
+          vendedor,
+          { content: 'Texto' },
+        ),
+        404,
+        'NOTE_NOT_FOUND',
+      );
+
+      expect(prisma.leadTimelineNote.findFirst).not.toHaveBeenCalled();
+    });
   });
 
   describe('PATCH /leads/:id — o vendedor edita os dados do lead', () => {
