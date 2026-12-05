@@ -60,6 +60,8 @@ export interface AgendaEventResponse {
   priority: 'NORMAL' | 'ATENCAO' | 'URGENTE';
   starts_at: Date;
   ends_at: Date;
+  /** Quando foi concluído; `null` enquanto não concluído. */
+  completed_at: Date | null;
   /** Dono do evento — a cor do evento é a dele. */
   owner: { id: string; name: string; color_hex: string };
   participants: AgendaParticipant[];
@@ -75,6 +77,7 @@ export const AGENDA_ERROR_CODES = {
   eventNotFound: 'EVENT_NOT_FOUND',
   forbidden: 'FORBIDDEN',
   invalidRange: 'INVALID_RANGE',
+  completedLocked: 'EVENT_COMPLETED',
   invalidParticipants: 'INVALID_PARTICIPANTS',
   leadNotFound: 'LEAD_NOT_FOUND',
 } as const;
@@ -225,6 +228,18 @@ export class AgendaService {
 
     this.assertRange(inicio, fim);
 
+    if (
+      evento.completedAt &&
+      (inicio.getTime() !== evento.startsAt.getTime() ||
+        fim.getTime() !== evento.endsAt.getTime())
+    ) {
+      throw new BusinessException(
+        409,
+        AGENDA_ERROR_CODES.completedLocked,
+        'Evento concluído não pode ser reagendado. Desfaça a conclusão primeiro.',
+      );
+    }
+
     if (dto.tenant_lead_id) {
       await this.assertLeadDoTenant(user.tenantId, dto.tenant_lead_id);
     }
@@ -272,6 +287,22 @@ export class AgendaService {
     return resposta;
   }
 
+  /** `POST /agenda/:id/complete` — marca como concluído (idempotente). */
+  async complete(user: AuthUser, id: string): Promise<AgendaEventResponse> {
+    const evento = await this.findEvent(id, user.tenantId);
+    this.assertCanEdit(user, evento.ownerUserId);
+
+    return this.gravarConclusao(user, id, evento.completedAt ?? new Date());
+  }
+
+  /** `POST /agenda/:id/reopen` — desfaz a conclusão. */
+  async reopen(user: AuthUser, id: string): Promise<AgendaEventResponse> {
+    const evento = await this.findEvent(id, user.tenantId);
+    this.assertCanEdit(user, evento.ownerUserId);
+
+    return this.gravarConclusao(user, id, null);
+  }
+
   /** `DELETE /agenda/:id` — só o dono do evento (ou o Admin) apaga. */
   async remove(
     user: AuthUser,
@@ -305,6 +336,24 @@ export class AgendaService {
       type: 'agenda.changed',
       payload: evento,
     });
+  }
+
+  private async gravarConclusao(
+    user: AuthUser,
+    id: string,
+    completedAt: Date | null,
+  ): Promise<AgendaEventResponse> {
+    const atualizado = await this.prisma.agendaEvent.update({
+      where: { id },
+      data: { completedAt },
+      include: AGENDA_EVENT_INCLUDE,
+    });
+
+    const resposta = toAgendaEventResponse(atualizado);
+
+    this.emitirMudanca(user.tenantId, resposta);
+
+    return resposta;
   }
 
   private async findEvent(id: string, tenantId: string) {
@@ -442,6 +491,7 @@ function toAgendaEventResponse(evento: {
   priority: 'NORMAL' | 'ATENCAO' | 'URGENTE';
   startsAt: Date;
   endsAt: Date;
+  completedAt: Date | null;
   tenantLeadId: string | null;
   owner: { id: string; name: string; colorHex: string | null };
   participants: {
@@ -462,6 +512,7 @@ function toAgendaEventResponse(evento: {
     priority: evento.priority,
     starts_at: evento.startsAt,
     ends_at: evento.endsAt,
+    completed_at: evento.completedAt,
     owner: {
       id: evento.owner.id,
       name: evento.owner.name,

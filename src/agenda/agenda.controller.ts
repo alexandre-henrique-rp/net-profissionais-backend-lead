@@ -88,6 +88,34 @@ export class AgendaController {
     return this.agenda.update(user, id, dto);
   }
 
+  @Post(':id/complete')
+  @HttpCode(200)
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @ApiOperation({
+    summary: 'Marca o evento como concluído (dono ou Administrador)',
+    description:
+      'Grava `completed_at`. Chamar de novo mantém a data original.',
+  })
+  @ApiResponse({ status: 200, description: 'Evento concluído.' })
+  @ApiResponse({ status: 403, description: 'O evento é de outra pessoa.' })
+  @ApiResponse({ status: 404, description: '`EVENT_NOT_FOUND`.' })
+  complete(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.agenda.complete(user, id);
+  }
+
+  @Post(':id/reopen')
+  @HttpCode(200)
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @ApiOperation({
+    summary: 'Desfaz a conclusão do evento (dono ou Administrador)',
+  })
+  @ApiResponse({ status: 200, description: 'Evento reaberto.' })
+  @ApiResponse({ status: 403, description: 'O evento é de outra pessoa.' })
+  @ApiResponse({ status: 404, description: '`EVENT_NOT_FOUND`.' })
+  reopen(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.agenda.reopen(user, id);
+  }
+
   @Delete(':id')
   @HttpCode(200)
   @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')

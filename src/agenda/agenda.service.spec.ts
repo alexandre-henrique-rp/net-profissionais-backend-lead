@@ -62,6 +62,7 @@ function evento(overrides: Record<string, unknown> = {}) {
     description: null,
     location: null,
     videoUrl: null,
+    completedAt: null,
     startsAt: new Date(INICIO),
     endsAt: new Date(FIM),
     createdAt: new Date('2026-11-20T12:00:00.000Z'),
@@ -373,6 +374,108 @@ describe('AgendaService', () => {
         new Set([USER_ID, OUTRO_USUARIO_ID, PARTICIPANT_ID]),
       );
       expect(edicao.data.participants).toHaveProperty('deleteMany');
+    });
+  });
+
+  describe('concluir e reabrir', () => {
+    const CONCLUIDO_EM = new Date('2026-12-05T13:00:00.000Z');
+
+    it('deixa o dono concluir e grava completedAt @spec:AC-317', async () => {
+      const resposta = await service.complete(vendedor, EVENTO_ID);
+
+      const chamada = prisma.agendaEvent.update.mock.calls[0][0] as {
+        where: { id: string };
+        data: { completedAt: Date };
+      };
+
+      expect(chamada.where.id).toBe(EVENTO_ID);
+      expect(chamada.data.completedAt).toBeInstanceOf(Date);
+      expect(resposta.completed_at).toBeInstanceOf(Date);
+      expect(realtime.emit).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'agenda.changed' }),
+      );
+    });
+
+    it('deixa o Administrador concluir evento de outra pessoa @spec:AC-317', async () => {
+      const resposta = await service.complete(administrador, EVENTO_ID);
+
+      expect(resposta.completed_at).toBeInstanceOf(Date);
+    });
+
+    it('concluir de novo mantém a data original @spec:AC-317', async () => {
+      prisma.agendaEvent.findFirst.mockResolvedValue(
+        evento({ completedAt: CONCLUIDO_EM }),
+      );
+
+      const resposta = await service.complete(vendedor, EVENTO_ID);
+
+      expect(resposta.completed_at).toEqual(CONCLUIDO_EM);
+    });
+
+    it('recusa concluir e reabrir por quem não é dono nem Administrador @spec:AC-318', async () => {
+      prisma.agendaEvent.findFirst.mockResolvedValue(
+        evento({ ownerUserId: OUTRO_USUARIO_ID }),
+      );
+
+      const erroConcluir = await catchBusinessError(
+        service.complete(vendedor, EVENTO_ID),
+      );
+      const erroReabrir = await catchBusinessError(
+        service.reopen(vendedor, EVENTO_ID),
+      );
+
+      expect(erroConcluir.getStatus()).toBe(403);
+      expect(erroConcluir.code).toBe('FORBIDDEN');
+      expect(erroReabrir.getStatus()).toBe(403);
+      expect(prisma.agendaEvent.update).not.toHaveBeenCalled();
+    });
+
+    it('desfaz a conclusão e volta completed_at a nulo @spec:AC-319', async () => {
+      prisma.agendaEvent.findFirst.mockResolvedValue(
+        evento({ completedAt: CONCLUIDO_EM }),
+      );
+
+      const resposta = await service.reopen(vendedor, EVENTO_ID);
+
+      const chamada = prisma.agendaEvent.update.mock.calls[0][0] as {
+        data: { completedAt: Date | null };
+      };
+
+      expect(chamada.data.completedAt).toBeNull();
+      expect(resposta.completed_at).toBeNull();
+    });
+  });
+
+  describe('evento concluído não reagenda', () => {
+    it('recusa mudar o horário de evento concluído @spec:AC-324', async () => {
+      prisma.agendaEvent.findFirst.mockResolvedValue(
+        evento({ completedAt: new Date('2026-11-28T19:00:00.000Z') }),
+      );
+
+      const erro = await catchBusinessError(
+        service.update(vendedor, EVENTO_ID, {
+          starts_at: '2026-11-29T17:00:00.000Z',
+          ends_at: '2026-11-29T18:00:00.000Z',
+        }),
+      );
+
+      expect(erro.getStatus()).toBe(409);
+      expect(erro.code).toBe('EVENT_COMPLETED');
+      expect(prisma.agendaEvent.update).not.toHaveBeenCalled();
+    });
+
+    it('aceita editar outros campos de evento concluído com o mesmo horário @spec:AC-324', async () => {
+      prisma.agendaEvent.findFirst.mockResolvedValue(
+        evento({ completedAt: new Date('2026-11-28T19:00:00.000Z') }),
+      );
+
+      await service.update(vendedor, EVENTO_ID, {
+        title: 'Novo título',
+        starts_at: INICIO,
+        ends_at: FIM,
+      });
+
+      expect(prisma.agendaEvent.update).toHaveBeenCalled();
     });
   });
 

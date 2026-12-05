@@ -222,6 +222,8 @@ model AgendaEvent {
   reminded30StartsAt DateTime?
   /// Início do evento para o qual o lembrete de 5 min já disparou (dedup).
   reminded5StartsAt  DateTime?
+  /// Quando o dono (ou um Admin) marcou o evento como concluído; nulo = não concluído.
+  completedAt        DateTime?
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
