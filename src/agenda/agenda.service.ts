@@ -57,6 +57,48 @@ const AGENDA_EVENT_INCLUDE = {
   },
 } as const;
 
+/** Projeção enxuta para a listagem da agenda (`GET /agenda`): só o que os cards usam. */
+const AGENDA_EVENT_LIST_SELECT = {
+  id: true,
+  title: true,
+  description: true,
+  priority: true,
+  startsAt: true,
+  endsAt: true,
+  completedAt: true,
+  tenantLeadId: true,
+  owner: { select: { id: true, name: true, colorHex: true } },
+  participants: {
+    select: {
+      user: { select: { id: true, name: true } },
+    },
+  },
+  _count: {
+    select: {
+      subtasks: true,
+      comments: true,
+      attachments: true,
+    },
+  },
+} as const;
+
+/** Item resumido devolvido por `GET /agenda` (campos completos vão em `/details`). */
+export interface AgendaEventSummaryResponse {
+  id: string;
+  title: string;
+  description: string | null;
+  priority: 'NORMAL' | 'ATENCAO' | 'URGENTE';
+  starts_at: Date;
+  ends_at: Date;
+  completed_at: Date | null;
+  owner: { id: string; name: string; color_hex: string };
+  participants: { id: string; name: string }[];
+  subtasks_count: number;
+  comments_count: number;
+  attachments_count: number;
+  tenant_lead_id: string | null;
+}
+
 /** Evento da agenda como a tela a exibe. */
 export interface AgendaEventResponse {
   id: string;
@@ -113,7 +155,7 @@ export class AgendaService {
   async list(
     user: AuthUser,
     query: AgendaQueryDto,
-  ): Promise<AgendaEventResponse[]> {
+  ): Promise<AgendaEventSummaryResponse[]> {
     const where: Record<string, unknown> = { tenantId: user.tenantId };
 
     if (query.from || query.to) {
@@ -129,11 +171,11 @@ export class AgendaService {
 
     const events = await this.prisma.agendaEvent.findMany({
       where,
-      include: AGENDA_EVENT_INCLUDE,
+      select: AGENDA_EVENT_LIST_SELECT,
       orderBy: { startsAt: 'asc' },
     });
 
-    return events.map(toAgendaEventResponse);
+    return events.map(toAgendaEventListResponse);
   }
 
   /**
@@ -153,6 +195,7 @@ export class AgendaService {
     const usadas = new Set(
       pessoas.map((pessoa) => pessoa.colorHex).filter(Boolean) as string[],
     );
+    const atualizacoes: Promise<unknown>[] = [];
 
     for (const pessoa of pessoas) {
       let cor = pessoa.colorHex;
@@ -163,10 +206,12 @@ export class AgendaService {
           USER_COLOR_PALETTE[0];
         usadas.add(cor);
 
-        await this.prisma.user.update({
-          where: { id: pessoa.id },
-          data: { colorHex: cor },
-        });
+        atualizacoes.push(
+          this.prisma.user.update({
+            where: { id: pessoa.id },
+            data: { colorHex: cor },
+          }),
+        );
       }
 
       resultado.push({
@@ -175,6 +220,10 @@ export class AgendaService {
         color_hex: cor,
         operational_role: pessoa.operationalRole,
       });
+    }
+
+    if (atualizacoes.length > 0) {
+      await Promise.all(atualizacoes);
     }
 
     return resultado;
@@ -539,6 +588,47 @@ function toAgendaEventResponse(evento: {
         color_hex: user.colorHex ?? '#64748b',
         operational_role: user.operationalRole,
       }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')),
+    subtasks_count: evento._count?.subtasks ?? 0,
+    comments_count: evento._count?.comments ?? 0,
+    attachments_count: evento._count?.attachments ?? 0,
+    tenant_lead_id: evento.tenantLeadId,
+  };
+}
+
+/** Projeção enxuta da listagem → formato resumido dos cards. */
+function toAgendaEventListResponse(evento: {
+  id: string;
+  title: string;
+  description: string | null;
+  priority: 'NORMAL' | 'ATENCAO' | 'URGENTE';
+  startsAt: Date;
+  endsAt: Date;
+  completedAt: Date | null;
+  tenantLeadId: string | null;
+  owner: { id: string; name: string; colorHex: string | null };
+  participants: { user: { id: string; name: string } }[];
+  _count?: {
+    subtasks?: number;
+    comments?: number;
+    attachments?: number;
+  };
+}): AgendaEventSummaryResponse {
+  return {
+    id: evento.id,
+    title: evento.title,
+    description: evento.description,
+    priority: evento.priority,
+    starts_at: evento.startsAt,
+    ends_at: evento.endsAt,
+    completed_at: evento.completedAt,
+    owner: {
+      id: evento.owner.id,
+      name: evento.owner.name,
+      color_hex: evento.owner.colorHex ?? '#64748b',
+    },
+    participants: evento.participants
+      .map(({ user }) => ({ id: user.id, name: user.name }))
       .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')),
     subtasks_count: evento._count?.subtasks ?? 0,
     comments_count: evento._count?.comments ?? 0,

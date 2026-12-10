@@ -69,6 +69,38 @@ function createMockSetup() {
         id: EVENTO_ID,
         ownerUserId: DONO_ID,
         participants: [{ userId: PARTICIPANTE_ID }],
+        description: 'Apresentação comercial',
+        location: 'Sala 3',
+        videoUrl: 'https://meet.google.com/abc-defg-hij',
+        subtasks: [
+          {
+            id: 'sub-1',
+            title: 'Preparar proposta',
+            completed: false,
+            position: 0,
+            createdAt: new Date('2026-12-10T10:00:00.000Z'),
+          },
+        ],
+        comments: [
+          {
+            id: 'cmt-1',
+            content: 'Reunião confirmada.',
+            userId: DONO_ID,
+            authorName: 'Ana Vendedora',
+            createdAt: new Date('2026-12-10T10:10:00.000Z'),
+          },
+        ],
+        attachments: [
+          {
+            id: 'att-1',
+            fileName: 'proposta.pdf',
+            mimeType: 'application/pdf',
+            sizeBytes: 2048,
+            userId: DONO_ID,
+            authorName: 'Ana Vendedora',
+            createdAt: new Date('2026-12-10T10:20:00.000Z'),
+          },
+        ],
       })),
     },
     user: {
@@ -198,11 +230,16 @@ function createMockSetup() {
 }
 
 describe('AgendaExtrasService', () => {
-  it('lista subtarefas, comentários e metadados de anexos sem trafegar bytes', async () => {
+  it('lista detalhes em uma única consulta sem trafegar bytes dos anexos', async () => {
     const { service, prisma } = createMockSetup();
 
     const details = await service.getDetails(terceiro, EVENTO_ID);
 
+    expect(details.event).toEqual({
+      description: 'Apresentação comercial',
+      location: 'Sala 3',
+      video_url: 'https://meet.google.com/abc-defg-hij',
+    });
     expect(details.subtasks).toHaveLength(1);
     expect(details.comments).toHaveLength(1);
     expect(details.attachments).toEqual([
@@ -212,11 +249,14 @@ describe('AgendaExtrasService', () => {
         size_bytes: 2048,
       }),
     ]);
-    expect(prisma.agendaEventAttachment.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        select: expect.not.objectContaining({ content: true }),
-      }),
-    );
+    expect(prisma.agendaEvent.findFirst).toHaveBeenCalledTimes(1);
+    expect(prisma.agendaEventSubtask.findMany).not.toHaveBeenCalled();
+    expect(prisma.agendaEventComment.findMany).not.toHaveBeenCalled();
+    expect(prisma.agendaEventAttachment.findMany).not.toHaveBeenCalled();
+    const consulta = prisma.agendaEvent.findFirst.mock.calls[0]?.[0] as {
+      select: { attachments: { select: Record<string, unknown> } };
+    };
+    expect(consulta.select.attachments.select).not.toHaveProperty('content');
   });
 
   it('permite criar, concluir e excluir subtarefa para dono ou participante e bloqueia terceiro', async () => {

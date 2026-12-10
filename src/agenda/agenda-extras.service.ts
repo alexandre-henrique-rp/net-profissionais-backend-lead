@@ -92,6 +92,11 @@ export interface AgendaAttachmentResponse {
 }
 
 export interface AgendaEventDetailsResponse {
+  event: {
+    description: string | null;
+    location: string | null;
+    video_url: string | null;
+  };
   subtasks: AgendaSubtaskResponse[];
   comments: AgendaCommentResponse[];
   attachments: AgendaAttachmentResponse[];
@@ -132,42 +137,71 @@ export class AgendaExtrasService {
     private readonly realtime: RealtimeEventsService,
   ) {}
 
-  /** `GET /agenda/:id/details` — subtarefas, comentários e metadados dos anexos. */
+  /** `GET /agenda/:id/details` — metadados do evento, subtarefas, comentários e anexos em uma consulta. */
   async getDetails(
     user: AuthUser,
     eventId: string,
   ): Promise<AgendaEventDetailsResponse> {
-    await this.loadEvent(user.tenantId, eventId);
-
-    const [subtasks, comments, attachments] = await Promise.all([
-      this.prisma.agendaEventSubtask.findMany({
-        where: { eventId },
-        orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
-      }),
-      this.prisma.agendaEventComment.findMany({
-        where: { eventId },
-        orderBy: [{ createdAt: 'asc' }],
-      }),
-      this.prisma.agendaEventAttachment.findMany({
-        where: { eventId },
-        orderBy: [{ createdAt: 'asc' }],
-        // Nunca carrega os bytes na listagem para manter a resposta leve.
-        select: {
-          id: true,
-          fileName: true,
-          mimeType: true,
-          sizeBytes: true,
-          userId: true,
-          authorName: true,
-          createdAt: true,
+    const evento = await this.prisma.agendaEvent.findFirst({
+      where: { id: eventId, tenantId: user.tenantId },
+      select: {
+        id: true,
+        description: true,
+        location: true,
+        videoUrl: true,
+        subtasks: {
+          select: {
+            id: true,
+            title: true,
+            completed: true,
+            position: true,
+            createdAt: true,
+          },
+          orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
         },
-      }),
-    ]);
+        comments: {
+          select: {
+            id: true,
+            content: true,
+            userId: true,
+            authorName: true,
+            createdAt: true,
+          },
+          orderBy: [{ createdAt: 'asc' }],
+        },
+        attachments: {
+          // Nunca carrega os bytes na listagem para manter a resposta leve.
+          select: {
+            id: true,
+            fileName: true,
+            mimeType: true,
+            sizeBytes: true,
+            userId: true,
+            authorName: true,
+            createdAt: true,
+          },
+          orderBy: [{ createdAt: 'asc' }],
+        },
+      },
+    });
+
+    if (!evento) {
+      throw new BusinessException(
+        404,
+        AGENDA_EXTRAS_ERROR_CODES.eventNotFound,
+        'Evento não encontrado na agenda.',
+      );
+    }
 
     return {
-      subtasks: subtasks.map(toSubtaskResponse),
-      comments: comments.map(toCommentResponse),
-      attachments: attachments.map(toAttachmentResponse),
+      event: {
+        description: evento.description,
+        location: evento.location,
+        video_url: evento.videoUrl,
+      },
+      subtasks: evento.subtasks.map(toSubtaskResponse),
+      comments: evento.comments.map(toCommentResponse),
+      attachments: evento.attachments.map(toAttachmentResponse),
     };
   }
 

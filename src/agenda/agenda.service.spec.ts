@@ -155,7 +155,7 @@ describe('AgendaService', () => {
   });
 
   describe('list', () => {
-    it('devolve os eventos do tenant no período @spec:AC-262', async () => {
+    it('devolve os eventos do tenant no período com projeção enxuta @spec:AC-262', async () => {
       const resultado = await service.list(vendedor, {
         from: '2026-11-24T00:00:00.000Z',
         to: '2026-11-29T00:00:00.000Z',
@@ -164,10 +164,34 @@ describe('AgendaService', () => {
       expect(prisma.agendaEvent.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: expect.objectContaining({ tenantId: TENANT_ID }),
+          select: expect.objectContaining({
+            id: true,
+            title: true,
+            startsAt: true,
+            endsAt: true,
+          }),
         }),
+      );
+      const consulta = prisma.agendaEvent.findMany.mock.calls[0][0] as {
+        select: Record<string, unknown> & {
+          participants: { select: { user: { select: Record<string, unknown> } } };
+        };
+      };
+      expect(consulta.select).not.toHaveProperty('location');
+      expect(consulta.select).not.toHaveProperty('videoUrl');
+      expect(consulta.select.participants.select.user.select).not.toHaveProperty(
+        'colorHex',
+      );
+      expect(consulta.select.participants.select.user.select).not.toHaveProperty(
+        'operationalRole',
       );
       expect(resultado[0].owner.color_hex).toBe('#4f46e5');
       expect(resultado[0].starts_at).toEqual(new Date(INICIO));
+      expect(resultado[0]).toMatchObject({
+        subtasks_count: 0,
+        comments_count: 0,
+        attachments_count: 0,
+      });
     });
 
     it('devolve os eventos do dia quando o período é o dia @spec:AC-268', async () => {
@@ -498,9 +522,10 @@ describe('AgendaService', () => {
   });
 
   describe('people', () => {
-    it('atribui a cor de quem ainda não tem, sem repetir @spec:AC-263', async () => {
+    it('atribui a cor de quem ainda não tem em paralelo, sem repetir @spec:AC-263', async () => {
       prisma.user.findMany.mockResolvedValue([
         { id: USER_ID, name: 'Ana Vendedora', colorHex: null },
+        { id: PARTICIPANT_ID, name: 'Carlos Dias', colorHex: null },
         { id: OUTRO_USUARIO_ID, name: 'Vitor Almeida', colorHex: '#4f46e5' },
       ]);
       prisma.user.findFirst.mockResolvedValue({ colorHex: null });
@@ -508,9 +533,15 @@ describe('AgendaService', () => {
       const pessoas = await service.people(vendedor);
 
       expect(pessoas[0].color_hex).toBe('#2563eb');
+      expect(pessoas[1].color_hex).toBe('#0284c7');
+      expect(prisma.user.update).toHaveBeenCalledTimes(2);
       expect(prisma.user.update).toHaveBeenCalledWith({
         where: { id: USER_ID },
         data: { colorHex: '#2563eb' },
+      });
+      expect(prisma.user.update).toHaveBeenCalledWith({
+        where: { id: PARTICIPANT_ID },
+        data: { colorHex: '#0284c7' },
       });
     });
 
