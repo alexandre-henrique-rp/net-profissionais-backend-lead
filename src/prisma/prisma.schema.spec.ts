@@ -49,6 +49,9 @@ const MODELOS_MVP = [
   // Marco S07 — agenda compartilhada e alertas em tempo real.
   'AgendaEvent',
   'AgendaEventParticipant',
+  'AgendaEventSubtask',
+  'AgendaEventComment',
+  'AgendaEventAttachment',
   'Notification',
   'LeadTask',
 ];

@@ -156,6 +156,8 @@ model User {
   personalStages       Stage[]
   agendaEvents         AgendaEvent[]
   agendaParticipations AgendaEventParticipant[]
+  agendaComments       AgendaEventComment[]
+  agendaAttachments    AgendaEventAttachment[]
   notifications        Notification[]
   leadTasks            LeadTask[]
   createdLeads         TenantLead[]             @relation("CreatedLeads")
@@ -231,6 +233,9 @@ model AgendaEvent {
   owner        User                     @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
   tenantLead   TenantLead?              @relation(fields: [tenantLeadId], references: [id], onDelete: SetNull)
   participants AgendaEventParticipant[]
+  subtasks     AgendaEventSubtask[]
+  comments     AgendaEventComment[]
+  attachments  AgendaEventAttachment[]
 
   @@index([tenantId, startsAt])
   @@index([ownerUserId, startsAt])
@@ -252,6 +257,55 @@ model AgendaEventParticipant {
 
   @@unique([eventId, userId])
   @@index([userId])
+}
+
+/// Subtarefa de um evento da agenda (checklist dentro do agendamento).
+model AgendaEventSubtask {
+  id        String   @id @default(uuid()) @db.Uuid
+  eventId   String   @db.Uuid
+  title     String   @db.VarChar(200)
+  completed Boolean  @default(false)
+  position  Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  event AgendaEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([eventId, position, createdAt])
+}
+
+/// Comentário registrado dentro de um evento da agenda.
+model AgendaEventComment {
+  id         String   @id @default(uuid()) @db.Uuid
+  eventId    String   @db.Uuid
+  userId     String?  @db.Uuid
+  authorName String
+  content    String   @db.VarChar(1000)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  event AgendaEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user  User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([eventId, createdAt])
+}
+
+/// Arquivo anexado a um evento da agenda (armazenado no PostgreSQL para sobreviver a deploys).
+model AgendaEventAttachment {
+  id         String   @id @default(uuid()) @db.Uuid
+  eventId    String   @db.Uuid
+  userId     String?  @db.Uuid
+  authorName String
+  fileName   String   @db.VarChar(255)
+  mimeType   String   @db.VarChar(150)
+  sizeBytes  Int
+  content    Bytes
+  createdAt  DateTime @default(now())
+
+  event AgendaEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user  User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([eventId, createdAt])
 }
 
 /// Notificação do sino (Módulo 07).

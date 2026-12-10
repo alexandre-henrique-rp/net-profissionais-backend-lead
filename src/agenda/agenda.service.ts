@@ -48,6 +48,13 @@ const AGENDA_EVENT_INCLUDE = {
       },
     },
   },
+  _count: {
+    select: {
+      subtasks: true,
+      comments: true,
+      attachments: true,
+    },
+  },
 } as const;
 
 /** Evento da agenda como a tela a exibe. */
@@ -65,6 +72,12 @@ export interface AgendaEventResponse {
   /** Dono do evento — a cor do evento é a dele. */
   owner: { id: string; name: string; color_hex: string };
   participants: AgendaParticipant[];
+  /** Quantidade de subtarefas do evento. */
+  subtasks_count: number;
+  /** Quantidade de comentários do evento. */
+  comments_count: number;
+  /** Quantidade de arquivos anexados ao evento. */
+  attachments_count: number;
   /** Lead vinculado (opcional) — o clique no evento abre a ficha. */
   tenant_lead_id: string | null;
 }
@@ -420,9 +433,9 @@ export class AgendaService {
   /**
    * Resolve os participantes sem confiar no tenant vindo do cliente.
    *
-   * A lista escolhida precisa ser inteira de usuários ativos da empresa. O
-   * dono e todos os admins ativos entram depois, e o Set elimina sobreposição
-   * de papéis e escolhas repetidas.
+   * A lista escolhida precisa ser inteira de usuários ativos da empresa. Apenas
+   * o dono entra automaticamente junto aos participantes escolhidos, sem forçar
+   * administradores; o Set elimina duplicatas caso o dono também seja selecionado.
    */
   private async resolveParticipantIds(
     tenantId: string,
@@ -431,7 +444,7 @@ export class AgendaService {
   ): Promise<string[]> {
     const ativos = await this.prisma.user.findMany({
       where: { tenantId, status: 'ACTIVE' },
-      select: { id: true, operationalRole: true },
+      select: { id: true },
     });
     const idsAtivos = new Set(ativos.map((pessoa) => pessoa.id));
     const listaObrigatoria = [ownerUserId, ...selectedIds];
@@ -445,11 +458,7 @@ export class AgendaService {
       );
     }
 
-    const adminIds = ativos
-      .filter((pessoa) => pessoa.operationalRole === 'ADMIN')
-      .map((pessoa) => pessoa.id);
-
-    return [...new Set([ownerUserId, ...adminIds, ...selectedIds])];
+    return [...new Set([ownerUserId, ...selectedIds])];
   }
 
   /** Garante que o usuário tenha cor — a primeira livre da paleta. */
@@ -502,6 +511,11 @@ function toAgendaEventResponse(evento: {
       operationalRole: string;
     };
   }[];
+  _count?: {
+    subtasks?: number;
+    comments?: number;
+    attachments?: number;
+  };
 }): AgendaEventResponse {
   return {
     id: evento.id,
@@ -526,6 +540,9 @@ function toAgendaEventResponse(evento: {
         operational_role: user.operationalRole,
       }))
       .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')),
+    subtasks_count: evento._count?.subtasks ?? 0,
+    comments_count: evento._count?.comments ?? 0,
+    attachments_count: evento._count?.attachments ?? 0,
     tenant_lead_id: evento.tenantLeadId,
   };
 }

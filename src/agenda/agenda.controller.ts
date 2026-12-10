@@ -8,10 +8,17 @@ import {
   Patch,
   Post,
   Query,
+  StreamableFile,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import {
+  ApiBody,
+  ApiConsumes,
   ApiCookieAuth,
   ApiOperation,
+  ApiProduces,
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
@@ -23,6 +30,16 @@ import {
   CreateAgendaEventDto,
   UpdateAgendaEventDto,
 } from './dto/agenda-event.dto.js';
+import {
+  CreateAgendaCommentDto,
+  CreateAgendaSubtaskDto,
+  UpdateAgendaSubtaskDto,
+} from './dto/agenda-event-extras.dto.js';
+import {
+  AgendaExtrasService,
+  MAX_ATTACHMENT_BYTES,
+  type UploadedAgendaFile,
+} from './agenda-extras.service.js';
 import { AgendaService } from './agenda.service.js';
 
 /**
@@ -35,7 +52,10 @@ import { AgendaService } from './agenda.service.js';
 @ApiCookieAuth('np_session')
 @Controller('agenda')
 export class AgendaController {
-  constructor(private readonly agenda: AgendaService) {}
+  constructor(
+    private readonly agenda: AgendaService,
+    private readonly extras: AgendaExtrasService,
+  ) {}
 
   @Get()
   @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
@@ -124,5 +144,135 @@ export class AgendaController {
   @ApiResponse({ status: 403, description: 'O evento é de outra pessoa.' })
   remove(@Param('id') id: string, @CurrentUser() user: AuthUser) {
     return this.agenda.remove(user, id);
+  }
+
+  @Get(':id/details')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @ApiOperation({
+    summary: 'Subtarefas, comentários e anexos do agendamento',
+  })
+  @ApiResponse({ status: 200, description: 'Detalhes colaborativos do evento.' })
+  @ApiResponse({ status: 404, description: '`EVENT_NOT_FOUND`.' })
+  details(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.extras.getDetails(user, id);
+  }
+
+  @Post(':id/subtasks')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @ApiOperation({ summary: 'Adiciona uma subtarefa ao agendamento' })
+  @ApiResponse({ status: 201, description: 'Subtarefa criada.' })
+  createSubtask(
+    @Param('id') id: string,
+    @Body() dto: CreateAgendaSubtaskDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.extras.createSubtask(user, id, dto);
+  }
+
+  @Patch(':id/subtasks/:subtaskId')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @ApiOperation({ summary: 'Atualiza título ou conclusão da subtarefa' })
+  @ApiResponse({ status: 200, description: 'Subtarefa atualizada.' })
+  updateSubtask(
+    @Param('id') id: string,
+    @Param('subtaskId') subtaskId: string,
+    @Body() dto: UpdateAgendaSubtaskDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.extras.updateSubtask(user, id, subtaskId, dto);
+  }
+
+  @Delete(':id/subtasks/:subtaskId')
+  @HttpCode(200)
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @ApiOperation({ summary: 'Remove uma subtarefa do agendamento' })
+  @ApiResponse({ status: 200, description: 'Subtarefa removida.' })
+  deleteSubtask(
+    @Param('id') id: string,
+    @Param('subtaskId') subtaskId: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.extras.deleteSubtask(user, id, subtaskId);
+  }
+
+  @Post(':id/comments')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @ApiOperation({ summary: 'Publica um comentário no agendamento' })
+  @ApiResponse({ status: 201, description: 'Comentário publicado.' })
+  createComment(
+    @Param('id') id: string,
+    @Body() dto: CreateAgendaCommentDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.extras.createComment(user, id, dto);
+  }
+
+  @Delete(':id/comments/:commentId')
+  @HttpCode(200)
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @ApiOperation({ summary: 'Remove um comentário do agendamento' })
+  @ApiResponse({ status: 200, description: 'Comentário removido.' })
+  deleteComment(
+    @Param('id') id: string,
+    @Param('commentId') commentId: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.extras.deleteComment(user, id, commentId);
+  }
+
+  @Post(':id/attachments')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: MAX_ATTACHMENT_BYTES } }),
+  )
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: { file: { type: 'string', format: 'binary' } },
+      required: ['file'],
+    },
+  })
+  @ApiOperation({ summary: 'Anexa um arquivo ao agendamento (até 10 MB)' })
+  @ApiResponse({ status: 201, description: 'Arquivo anexado.' })
+  uploadAttachment(
+    @Param('id') id: string,
+    @UploadedFile() file: UploadedAgendaFile | undefined,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.extras.uploadAttachment(user, id, file);
+  }
+
+  @Get(':id/attachments/:attachmentId/download')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @ApiProduces('application/octet-stream')
+  @ApiOperation({ summary: 'Baixa um arquivo anexado ao agendamento' })
+  @ApiResponse({ status: 200, description: 'Conteúdo binário do arquivo.' })
+  async downloadAttachment(
+    @Param('id') id: string,
+    @Param('attachmentId') attachmentId: string,
+    @CurrentUser() user: AuthUser,
+  ): Promise<StreamableFile> {
+    const file = await this.extras.downloadAttachment(user, id, attachmentId);
+    const safeAscii = file.fileName.replace(/[^\x20-\x7e]/g, '_');
+
+    return new StreamableFile(file.buffer, {
+      type: file.mimeType,
+      disposition: `attachment; filename="${safeAscii}"; filename*=UTF-8''${encodeURIComponent(file.fileName)}`,
+      length: file.sizeBytes,
+    });
+  }
+
+  @Delete(':id/attachments/:attachmentId')
+  @HttpCode(200)
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @ApiOperation({ summary: 'Remove um arquivo anexado ao agendamento' })
+  @ApiResponse({ status: 200, description: 'Arquivo removido.' })
+  deleteAttachment(
+    @Param('id') id: string,
+    @Param('attachmentId') attachmentId: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.extras.deleteAttachment(user, id, attachmentId);
   }
 }

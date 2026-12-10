@@ -239,7 +239,7 @@ describe('AgendaService', () => {
       ).toEqual([USER_ID, OUTRO_USUARIO_ID]);
     });
 
-    it('inclui dono, admins ativos e participantes escolhidos sem repetir @spec:AC-297', async () => {
+    it('inclui apenas dono e participantes escolhidos sem repetir @spec:AC-297', async () => {
       const criado = await service.create(vendedor, {
         title: 'Reunião com o time',
         starts_at: INICIO,
@@ -254,11 +254,30 @@ describe('AgendaService', () => {
         (participante) => participante.userId,
       );
 
-      expect(ids).toHaveLength(3);
-      expect(new Set(ids)).toEqual(
-        new Set([USER_ID, OUTRO_USUARIO_ID, PARTICIPANT_ID]),
+      expect(ids).toHaveLength(2);
+      expect(new Set(ids)).toEqual(new Set([USER_ID, PARTICIPANT_ID]));
+      expect(ids).not.toContain(OUTRO_USUARIO_ID);
+      expect(criado.participants).toHaveLength(2);
+    });
+
+    it('inclui administrador apenas quando selecionado explicitamente em participant_ids', async () => {
+      const criado = await service.create(vendedor, {
+        title: 'Reunião com diretoria',
+        starts_at: INICIO,
+        ends_at: FIM,
+        participant_ids: [OUTRO_USUARIO_ID],
+      });
+
+      const criacao = prisma.agendaEvent.create.mock.calls[0][0] as {
+        data: { participants: { create: { userId: string }[] } };
+      };
+      const ids = criacao.data.participants.create.map(
+        (participante) => participante.userId,
       );
-      expect(criado.participants).toHaveLength(3);
+
+      expect(ids).toHaveLength(2);
+      expect(new Set(ids)).toEqual(new Set([USER_ID, OUTRO_USUARIO_ID]));
+      expect(criado.participants).toHaveLength(2);
     });
 
     it('recusa participante que não é usuário ativo da empresa @spec:AC-298', async () => {
@@ -358,7 +377,7 @@ describe('AgendaService', () => {
       expect(prisma.agendaEvent.update).toHaveBeenCalled();
     });
 
-    it('sincroniza participantes na edição mantendo dono e admins @spec:AC-297', async () => {
+    it('sincroniza participantes na edição mantendo dono sem forçar admins @spec:AC-297', async () => {
       await service.update(vendedor, EVENTO_ID, {
         participant_ids: [PARTICIPANT_ID],
       });
@@ -370,9 +389,8 @@ describe('AgendaService', () => {
         (participante) => participante.userId,
       );
 
-      expect(new Set(ids)).toEqual(
-        new Set([USER_ID, OUTRO_USUARIO_ID, PARTICIPANT_ID]),
-      );
+      expect(new Set(ids)).toEqual(new Set([USER_ID, PARTICIPANT_ID]));
+      expect(ids).not.toContain(OUTRO_USUARIO_ID);
       expect(edicao.data.participants).toHaveProperty('deleteMany');
     });
   });
