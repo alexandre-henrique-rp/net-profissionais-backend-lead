@@ -30,11 +30,16 @@ export class CreateAgendaEventDto {
   @MaxLength(120)
   title!: string;
 
-  @ApiPropertyOptional({ example: 'Apresentação da proposta comercial' })
+  @ApiPropertyOptional({
+    example: 'Apresentação da proposta comercial',
+    maxLength: 500,
+    nullable: true,
+  })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsOptional()
   @IsString()
-  @MaxLength(1000)
-  description?: string;
+  @MaxLength(500)
+  description?: string | null;
 
   @ApiPropertyOptional({ example: 'Escritório — Sala 3', nullable: true })
   @IsOptional()
@@ -96,11 +101,12 @@ export class UpdateAgendaEventDto {
   @MaxLength(120)
   title?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ maxLength: 500, nullable: true })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsOptional()
   @IsString()
-  @MaxLength(1000)
-  description?: string;
+  @MaxLength(500)
+  description?: string | null;
 
   @ApiPropertyOptional({ nullable: true })
   @IsOptional()

@@ -1,6 +1,9 @@
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
-import { CreateAgendaEventDto } from './agenda-event.dto.js';
+import {
+  CreateAgendaEventDto,
+  UpdateAgendaEventDto,
+} from './agenda-event.dto.js';
 
 function evento(video_url?: string) {
   return plainToInstance(CreateAgendaEventDto, {
@@ -40,6 +43,38 @@ describe('CreateAgendaEventDto', () => {
 
     expect(await validate(dto)).toEqual([
       expect.objectContaining({ property: 'participant_ids' }),
+    ]);
+  });
+
+  it('aceita descrição com até 500 caracteres e recusa acima de 500', async () => {
+    const valida = plainToInstance(CreateAgendaEventDto, {
+      title: 'Reunião com Solar Villa',
+      description: 'a'.repeat(500),
+      starts_at: '2026-11-28T17:00:00.000Z',
+      ends_at: '2026-11-28T18:00:00.000Z',
+    });
+    expect(await validate(valida)).toEqual([]);
+
+    const invalida = plainToInstance(CreateAgendaEventDto, {
+      title: 'Reunião com Solar Villa',
+      description: 'a'.repeat(501),
+      starts_at: '2026-11-28T17:00:00.000Z',
+      ends_at: '2026-11-28T18:00:00.000Z',
+    });
+    expect(await validate(invalida)).toEqual([
+      expect.objectContaining({ property: 'description' }),
+    ]);
+
+    const atualizacaoValida = plainToInstance(UpdateAgendaEventDto, {
+      description: 'b'.repeat(500),
+    });
+    expect(await validate(atualizacaoValida)).toEqual([]);
+
+    const atualizacaoInvalida = plainToInstance(UpdateAgendaEventDto, {
+      description: 'b'.repeat(501),
+    });
+    expect(await validate(atualizacaoInvalida)).toEqual([
+      expect.objectContaining({ property: 'description' }),
     ]);
   });
 });

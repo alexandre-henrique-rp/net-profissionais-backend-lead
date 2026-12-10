@@ -194,7 +194,7 @@ export class AgendaService {
         ownerUserId: user.userId,
         tenantLeadId: dto.tenant_lead_id ?? null,
         title: dto.title,
-        description: dto.description ?? null,
+        description: dto.description || null,
         location: dto.location ?? null,
         videoUrl: dto.video_url ?? null,
         priority: dto.priority ?? 'NORMAL',
@@ -258,7 +258,7 @@ export class AgendaService {
       data: {
         ...(dto.title !== undefined ? { title: dto.title } : {}),
         ...(dto.description !== undefined
-          ? { description: dto.description }
+          ? { description: dto.description || null }
           : {}),
         ...(dto.location !== undefined ? { location: dto.location } : {}),
         ...(dto.video_url !== undefined ? { videoUrl: dto.video_url } : {}),
