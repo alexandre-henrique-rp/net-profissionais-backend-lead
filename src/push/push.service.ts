@@ -272,7 +272,15 @@ export class PushService {
       return [];
     }
 
-    const payload = JSON.stringify(montarPayload(input));
+    const naoLidas = await this.prisma.notification.count({
+      where: {
+        tenantId: input.tenantId,
+        userId: input.userId,
+        readAt: null,
+      },
+    });
+
+    const payload = JSON.stringify(montarPayload(input, naoLidas));
     const resultados: PushDispatchResult[] = [];
 
     for (const assinatura of assinaturas) {
@@ -392,7 +400,10 @@ export class PushService {
  * navegadores a mesma mensagem cai no `push` do service worker, que lê
  * `notification` e chama `showNotification`. Um envio só, dois caminhos.
  */
-function montarPayload(input: PushDispatchInput): Record<string, unknown> {
+function montarPayload(
+  input: PushDispatchInput,
+  naoLidas: number,
+): Record<string, unknown> {
   const navigate = montarNavegacao(input.link);
 
   return {
@@ -402,11 +413,19 @@ function montarPayload(input: PushDispatchInput): Record<string, unknown> {
       ...(input.body ? { body: input.body } : {}),
       navigate,
       tag: input.notificationId ?? 'netprofissional',
+      // O WebKit 18.4 lia o selo daqui de dentro; as versões atuais leem do
+      // topo. Mandar nos dois lugares cobre as duas.
+      app_badge: naoLidas,
       data: {
         notification_id: input.notificationId ?? null,
         url: navigate,
+        unread_count: naoLidas,
       },
     },
+    // Selo do ícone do app (iOS 18.4+ aplica sozinho; nos outros o service
+    // worker chama `setAppBadge`). É o valor absoluto de não lidas: push pode
+    // chegar fora de ordem ou duplicado, e incremento se perde.
+    app_badge: naoLidas,
   };
 }
 

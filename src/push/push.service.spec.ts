@@ -98,6 +98,7 @@ describe('PushService', () => {
       create: ReturnType<typeof vi.fn>;
       findMany: ReturnType<typeof vi.fn>;
     };
+    notification: { count: ReturnType<typeof vi.fn> };
   };
   let sender: { send: ReturnType<typeof vi.fn> };
   let service: PushService;
@@ -122,6 +123,7 @@ describe('PushService', () => {
         create: vi.fn().mockResolvedValue(entrega()),
         findMany: vi.fn().mockResolvedValue([entrega()]),
       },
+      notification: { count: vi.fn().mockResolvedValue(4) },
     };
 
     sender = { send: vi.fn().mockResolvedValue({ statusCode: 201 }) };
@@ -211,7 +213,6 @@ describe('PushService', () => {
         body: 'Solar Villa · 14:00',
         navigate: 'https://teste.kingdevtec.com/agenda',
       });
-
       expect(prisma.pushDelivery.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
@@ -222,6 +223,26 @@ describe('PushService', () => {
         }),
       );
       expect(resultados[0]).toMatchObject({ status: 'SENT', http_status: 201 });
+    });
+
+    it('leva no payload o número de não lidas para o selo do ícone @spec:AC-356', async () => {
+      await service.dispatch({
+        tenantId: TENANT_ID,
+        userId: USER_ID,
+        title: 'Reunião em 30 minutos',
+      });
+
+      expect(prisma.notification.count).toHaveBeenCalledWith({
+        where: { tenantId: TENANT_ID, userId: USER_ID, readAt: null },
+      });
+
+      const payload = JSON.parse(
+        sender.send.mock.calls[0][1] as string,
+      ) as { app_badge: number; notification: { app_badge: number } };
+
+      // No topo (WebKit atual) e dentro de `notification` (WebKit 18.4).
+      expect(payload.app_badge).toBe(4);
+      expect(payload.notification.app_badge).toBe(4);
     });
 
     it('descarta a assinatura revogada e registra a falha @spec:AC-329', async () => {
