@@ -44,6 +44,7 @@ export const NOTIFICATION_TYPES = {
   pipelineChanged: 'PIPELINE_CHANGED',
   agendaChanged: 'AGENDA_CHANGED',
   adminBroadcast: 'ADMIN_BROADCAST',
+  adminPush: 'ADMIN_PUSH',
 } as const;
 
 /** Erros de contrato das notificações. */
@@ -143,15 +144,22 @@ export class NotificationsService {
    *
    * É o caminho único de criação: assim toda notificação que chega no sino
    * também chega no fluxo SSE da própria pessoa **e** no aparelho dela.
+   *
+   * `options.push === false` deixa o disparo do aviso no aparelho para quem
+   * chamou — é o caso do envio personalizado, que precisa devolver o
+   * resultado por aparelho na mesma resposta.
    */
-  async create(params: {
-    tenantId: string;
-    userId: string;
-    type: string;
-    title: string;
-    body?: string;
-    link?: string;
-  }): Promise<NotificationResponse> {
+  async create(
+    params: {
+      tenantId: string;
+      userId: string;
+      type: string;
+      title: string;
+      body?: string;
+      link?: string;
+    },
+    options: { push?: boolean } = {},
+  ): Promise<NotificationResponse> {
     const notificacao = await this.prisma.notification.create({
       data: {
         tenantId: params.tenantId,
@@ -174,6 +182,10 @@ export class NotificationsService {
 
     // O aviso no aparelho não pode atrasar a resposta da API: o envio sai em
     // segundo plano e cada entrega fica registrada no rastro de push.
+    if (options.push === false) {
+      return resposta;
+    }
+
     void this.push
       .dispatch({
         tenantId: params.tenantId,

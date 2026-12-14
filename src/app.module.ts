@@ -9,6 +9,7 @@ import { RedisModule } from './redis/redis.module.js';
 import { AgendaModule } from './agenda/agenda.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
 import { PushModule } from './push/push.module.js';
+import { PushAdminModule } from './push-admin/push-admin.module.js';
 import { RealtimeModule } from './realtime/realtime.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { UsersModule } from './users/users.module.js';
@@ -49,6 +50,8 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     AgendaModule,
     PushModule,
     NotificationsModule,
+    // Depois dos dois: o envio personalizado junta push + notificação.
+    PushAdminModule,
     MailModule,
     UsersModule,
 
