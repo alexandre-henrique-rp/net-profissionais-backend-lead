@@ -1,6 +1,7 @@
 import type { AuthUser } from '../common/auth/auth.types.js';
 import { BusinessException } from '../common/errors/business.exception.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
+import type { PushService } from '../push/push.service.js';
 import type { RealtimeEventsService } from '../realtime/realtime-events.service.js';
 import { NotificationsService } from './notifications.service.js';
 
@@ -90,8 +91,10 @@ describe('NotificationsService', () => {
       update: ReturnType<typeof vi.fn>;
     };
     tenantLead: { findFirst: ReturnType<typeof vi.fn> };
+    user: { findMany: ReturnType<typeof vi.fn> };
   };
   let realtime: { emit: ReturnType<typeof vi.fn> };
+  let push: { dispatch: ReturnType<typeof vi.fn> };
   let service: NotificationsService;
 
   beforeEach(() => {
@@ -129,12 +132,19 @@ describe('NotificationsService', () => {
           ),
       },
       tenantLead: { findFirst: vi.fn().mockResolvedValue({ id: LEAD_ID }) },
+      user: {
+        findMany: vi
+          .fn()
+          .mockResolvedValue([{ id: USER_ID }, { id: OUTRO_USUARIO_ID }]),
+      },
     };
 
     realtime = { emit: vi.fn() };
+    push = { dispatch: vi.fn().mockResolvedValue([]) };
     service = new NotificationsService(
       prisma as unknown as PrismaService,
       realtime as unknown as RealtimeEventsService,
+      push as unknown as PushService,
     );
   });
 
@@ -213,6 +223,53 @@ describe('NotificationsService', () => {
           type: 'notification',
         }),
       );
+    });
+
+    it('dispara o aviso no aparelho ao criar a notificação @spec:AC-328', async () => {
+      await service.create({
+        tenantId: TENANT_ID,
+        userId: USER_ID,
+        type: 'AGENDA_REMINDER',
+        title: 'Reunião em 30 minutos',
+        body: 'Solar Villa · 14:00',
+        link: '/agenda',
+      });
+
+      expect(push.dispatch).toHaveBeenCalledWith({
+        tenantId: TENANT_ID,
+        userId: USER_ID,
+        title: 'Reunião em 30 minutos',
+        body: 'Solar Villa · 14:00',
+        link: '/agenda',
+        notificationId: NOTIFICACAO_ID,
+      });
+    });
+  });
+
+  describe('comunicado do Administrador', () => {
+    it('avisa cada pessoa ativa da corporação @spec:AC-336', async () => {
+      const resultado = await service.broadcast(administrador, {
+        title: 'Mudança no horário',
+        body: 'A partir de segunda o suporte atende das 9h às 18h.',
+      });
+
+      expect(prisma.user.findMany).toHaveBeenCalledWith({
+        where: { tenantId: TENANT_ID, status: 'ACTIVE' },
+        select: { id: true },
+      });
+      expect(resultado.created).toBe(2);
+      // Uma notificação — e um aviso no aparelho — por pessoa.
+      expect(prisma.notification.create).toHaveBeenCalledTimes(2);
+      expect(push.dispatch).toHaveBeenCalledTimes(2);
+    });
+
+    it('recusa o comunicado de quem não é Administrador @spec:AC-337', async () => {
+      const erro = await catchBusinessError(
+        service.broadcast(vendedor, { title: 'Mudança', body: 'Novo horário' }),
+      );
+
+      expect(erro.getStatus()).toBe(403);
+      expect(prisma.notification.create).not.toHaveBeenCalled();
     });
   });
 

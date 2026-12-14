@@ -54,6 +54,33 @@ describe('configuração de ambiente', () => {
     expect(Array.isArray(config.CORS_ORIGINS)).toBe(true);
   });
 
+  it('liga o push só com as três chaves VAPID @spec:AC-331', () => {
+    const base = {
+      DATABASE_URL: 'postgresql://u:s@servidor:5432/db',
+      REDIS_URL: 'redis://servidor:6379',
+    };
+
+    expect(validateEnv(base).PUSH_ENABLED).toBe(false);
+    expect(
+      validateEnv({
+        ...base,
+        VAPID_PUBLIC_KEY: 'publica',
+        VAPID_PRIVATE_KEY: 'privada',
+        VAPID_SUBJECT: 'mailto:suporte@netprofissional.com.br',
+      }).PUSH_ENABLED,
+    ).toBe(true);
+  });
+
+  it('recusa um VAPID_SUBJECT que não é e-mail nem URL @spec:AC-331', () => {
+    expect(() =>
+      validateEnv({
+        DATABASE_URL: 'postgresql://u:s@servidor:5432/db',
+        REDIS_URL: 'redis://servidor:6379',
+        VAPID_SUBJECT: 'suporte@netprofissional.com.br',
+      }),
+    ).toThrow(/VAPID_SUBJECT/);
+  });
+
   it('mantém a leitura do ambiente só no módulo de configuração @spec:AC-015', () => {
     const pastaSrc = path.join(backendRoot, 'src');
     const infratores: string[] = [];

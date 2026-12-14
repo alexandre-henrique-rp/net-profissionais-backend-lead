@@ -230,7 +230,7 @@ function createMockSetup() {
 }
 
 describe('AgendaExtrasService', () => {
-  it('lista detalhes em uma única consulta sem trafegar bytes dos anexos', async () => {
+  it('lista detalhes em uma única consulta sem trafegar bytes dos anexos @spec:AC-339', async () => {
     const { service, prisma } = createMockSetup();
 
     const details = await service.getDetails(terceiro, EVENTO_ID);
@@ -259,7 +259,7 @@ describe('AgendaExtrasService', () => {
     expect(consulta.select.attachments.select).not.toHaveProperty('content');
   });
 
-  it('permite criar, concluir e excluir subtarefa para dono ou participante e bloqueia terceiro', async () => {
+  it('permite criar, concluir e excluir subtarefa para dono ou participante e bloqueia terceiro @spec:AC-340', async () => {
     const { service, realtime } = createMockSetup();
 
     const criada = await service.createSubtask(participante, EVENTO_ID, {
@@ -289,7 +289,7 @@ describe('AgendaExtrasService', () => {
     );
   });
 
-  it('deixa membro do tenant comentar e restringe exclusão ao autor, dono ou admin', async () => {
+  it('deixa membro do tenant comentar e restringe exclusão ao autor, dono ou admin @spec:AC-341', async () => {
     const { service, prisma } = createMockSetup();
 
     const criado = await service.createComment(terceiro, EVENTO_ID, {
@@ -318,7 +318,7 @@ describe('AgendaExtrasService', () => {
     expect(erro.code).toBe('FORBIDDEN');
   });
 
-  it('faz upload de arquivo válido, valida limites/extensões e permite download', async () => {
+  it('faz upload de arquivo válido, valida limites/extensões e permite download @spec:AC-342', async () => {
     const { service, prisma } = createMockSetup();
 
     const enviado = await service.uploadAttachment(dono, EVENTO_ID, {

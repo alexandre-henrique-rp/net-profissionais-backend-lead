@@ -131,6 +131,9 @@ model Tenant {
   leadTasks     LeadTask[]
   contacts      LeadContact[]
   specialDates  LeadSpecialDate[]
+
+  pushSubscriptions PushSubscription[]
+  pushDeliveries    PushDelivery[]
 }
 
 model User {
@@ -162,6 +165,9 @@ model User {
   leadTasks            LeadTask[]
   createdLeads         TenantLead[]             @relation("CreatedLeads")
   timelineNotes        LeadTimelineNote[]
+
+  pushSubscriptions PushSubscription[]
+  pushDeliveries    PushDelivery[]
 
   // `@@unique` já cria o índice de busca por (tenantId, email).
   @@unique([tenantId, email])
@@ -491,4 +497,61 @@ model LeadTimelineNote {
   user       User?      @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@index([tenantLeadId, createdAt])
+}
+
+/// Aparelho autorizado a receber aviso push (Web Push).
+///
+/// A assinatura pertence ao navegador: `endpoint` é a URL do serviço de push
+/// (FCM no Android, APNs no iOS) e `p256dh`/`auth` são as chaves que
+/// criptografam o conteúdo. `endpoint` é **único**: o mesmo aparelho não pode
+/// virar duas linhas, mesmo que a pessoa troque de conta — quem manda é o
+/// aparelho, e a última conta que assinou fica dona dele.
+model PushSubscription {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @db.Uuid
+  userId    String   @db.Uuid
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  /// `android` | `ios` | `desktop` | `unknown` — só para a tela mostrar.
+  platform  String   @default("unknown") @db.VarChar(20)
+  userAgent String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant     Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user       User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deliveries PushDelivery[]
+
+  @@index([tenantId, userId])
+}
+
+/// Uma tentativa de entrega de aviso push.
+///
+/// É o rastro que transforma "não chegou" em causa visível: cada envio guarda o
+/// status HTTP devolvido pelo serviço de push e a mensagem de erro, e a tela de
+/// notificações mostra a última entrega de cada aparelho.
+model PushDelivery {
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @db.Uuid
+  userId         String   @db.Uuid
+  /// Aparelho do envio. Anulável porque a assinatura é removida quando o
+  /// navegador a revoga (404/410) — a entrega continua registrada.
+  subscriptionId String?  @db.Uuid
+  notificationId String?  @db.Uuid
+  title          String
+  /// `SENT` | `FAILED`.
+  status         String   @db.VarChar(10)
+  httpStatus     Int?
+  errorMessage   String?
+  /// Host do endpoint — mostra para qual serviço foi enviado.
+  endpointHost   String   @db.VarChar(255)
+  createdAt      DateTime @default(now())
+
+  tenant       Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user         User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subscription PushSubscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, userId, createdAt])
+  @@index([subscriptionId, createdAt])
 }

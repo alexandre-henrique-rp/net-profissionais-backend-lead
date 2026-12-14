@@ -54,6 +54,9 @@ const MODELOS_MVP = [
   'AgendaEventAttachment',
   'Notification',
   'LeadTask',
+  // Notificações push no aparelho (Web Push) — assinatura e rastro de entrega.
+  'PushSubscription',
+  'PushDelivery',
 ];
 
 const blocoDoSchema = (nome: string): string => {

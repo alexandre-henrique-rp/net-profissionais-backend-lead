@@ -21,6 +21,7 @@ import {
   CreateLeadTaskDto,
   NotificationsQueryDto,
 } from './dto/lead-task.dto.js';
+import { BroadcastNotificationDto } from './dto/broadcast.dto.js';
 import { NotificationsService } from './notifications.service.js';
 
 /**
@@ -53,6 +54,23 @@ export class NotificationsController {
   @ApiResponse({ status: 200, description: 'Contador de não lidas.' })
   unreadCount(@CurrentUser() user: AuthUser) {
     return this.notifications.unreadCount(user);
+  }
+
+  @Post('broadcast')
+  @HttpCode(200)
+  @Roles('ADMIN')
+  @ApiOperation({
+    summary: 'Comunicado do Administrador para o time',
+    description:
+      'Cria uma notificação para cada pessoa ativa da corporação e envia o aviso para os aparelhos dela.',
+  })
+  @ApiResponse({ status: 200, description: 'Quantidade de pessoas avisadas.' })
+  @ApiResponse({ status: 403, description: 'Só o Administrador envia.' })
+  broadcast(
+    @Body() dto: BroadcastNotificationDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.notifications.broadcast(user, dto);
   }
 
   @Post(':id/read')

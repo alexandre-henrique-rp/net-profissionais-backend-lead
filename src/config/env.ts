@@ -123,6 +123,25 @@ export class EnvironmentVariables {
   @IsOptional()
   @IsString()
   APP_ENCRYPTION_KEY?: string;
+
+  /**
+   * Par de chaves VAPID do envio de aviso push (Web Push).
+   *
+   * As três são **opcionais**: sem elas o push fica desligado (`PUSH_ENABLED =
+   * false`) e a API sobe normalmente — o recurso não pode derrubar o processo.
+   */
+  @IsOptional()
+  @IsString()
+  VAPID_PUBLIC_KEY?: string;
+
+  @IsOptional()
+  @IsString()
+  VAPID_PRIVATE_KEY?: string;
+
+  /** `mailto:` ou URL `https:` — é como o serviço de push fala com o dono. */
+  @IsOptional()
+  @IsString()
+  VAPID_SUBJECT?: string;
 }
 
 /** Configuração validada e tipada que a aplicação usa. */
@@ -148,6 +167,11 @@ export interface AppEnv {
   SMTP_USER?: string;
   SMTP_PASS?: string;
   APP_ENCRYPTION_KEY?: string;
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  VAPID_SUBJECT?: string;
+  /** `true` só com as três variáveis VAPID preenchidas. */
+  PUSH_ENABLED: boolean;
 }
 
 const DEFAULT_CORS_ORIGIN = 'http://localhost:5173';
@@ -206,6 +230,9 @@ function resolveJwtSecret(configured: string | undefined, nodeEnv: string): stri
 
 let cached: AppEnv | undefined;
 
+/** `mailto:` ou `https:` — qualquer outro valor é recusado na subida. */
+const VAPID_SUBJECT_PATTERN = /^(mailto:[^\s@]+@[^\s@]+|https:\/\/\S+)$/;
+
 /**
  * Valida a configuração de ambiente e devolve a versão tipada.
  *
@@ -232,6 +259,15 @@ export function validateEnv(
       .join('\n');
 
     throw new Error(`Configuração de ambiente inválida:\n${detalhes}`);
+  }
+
+  if (
+    parsed.VAPID_SUBJECT &&
+    !VAPID_SUBJECT_PATTERN.test(parsed.VAPID_SUBJECT)
+  ) {
+    throw new Error(
+      'Configuração de ambiente inválida:\n  - VAPID_SUBJECT: precisa ser um e-mail (mailto:) ou uma URL https.',
+    );
   }
 
   const nodeEnv = parsed.NODE_ENV ?? DEFAULT_NODE_ENV;
@@ -261,6 +297,14 @@ export function validateEnv(
     SMTP_USER: parsed.SMTP_USER,
     SMTP_PASS: parsed.SMTP_PASS,
     APP_ENCRYPTION_KEY: parsed.APP_ENCRYPTION_KEY,
+    VAPID_PUBLIC_KEY: parsed.VAPID_PUBLIC_KEY,
+    VAPID_PRIVATE_KEY: parsed.VAPID_PRIVATE_KEY,
+    VAPID_SUBJECT: parsed.VAPID_SUBJECT,
+    PUSH_ENABLED: Boolean(
+      parsed.VAPID_PUBLIC_KEY &&
+        parsed.VAPID_PRIVATE_KEY &&
+        parsed.VAPID_SUBJECT,
+    ),
   };
 
   return cached;

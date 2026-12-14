@@ -1,7 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import type { AuthUser } from '../common/auth/auth.types.js';
 import { BusinessException } from '../common/errors/business.exception.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { PushService } from '../push/push.service.js';
 import { RealtimeEventsService } from '../realtime/realtime-events.service.js';
 
 /** Resposta de `GET /notifications` — a lista e o contador de não lidas. */
@@ -42,6 +43,7 @@ export const NOTIFICATION_TYPES = {
   leadTaskDue: 'LEAD_TASK_DUE',
   pipelineChanged: 'PIPELINE_CHANGED',
   agendaChanged: 'AGENDA_CHANGED',
+  adminBroadcast: 'ADMIN_BROADCAST',
 } as const;
 
 /** Erros de contrato das notificações. */
@@ -60,9 +62,12 @@ export const NOTIFICATION_ERROR_CODES = {
  */
 @Injectable()
 export class NotificationsService {
+  private readonly logger = new Logger(NotificationsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly realtime: RealtimeEventsService,
+    private readonly push: PushService,
   ) {}
 
   /**
@@ -137,7 +142,7 @@ export class NotificationsService {
    * Cria uma notificação e a publica no tempo real.
    *
    * É o caminho único de criação: assim toda notificação que chega no sino
-   * também chega no fluxo SSE da própria pessoa.
+   * também chega no fluxo SSE da própria pessoa **e** no aparelho dela.
    */
   async create(params: {
     tenantId: string;
@@ -167,7 +172,63 @@ export class NotificationsService {
       payload: resposta,
     });
 
+    // O aviso no aparelho não pode atrasar a resposta da API: o envio sai em
+    // segundo plano e cada entrega fica registrada no rastro de push.
+    void this.push
+      .dispatch({
+        tenantId: params.tenantId,
+        userId: params.userId,
+        title: params.title,
+        body: params.body ?? null,
+        link: params.link ?? null,
+        notificationId: resposta.id,
+      })
+      .catch((erro: unknown) => {
+        this.logger.error(
+          `Falha ao enviar o aviso para o aparelho: ${
+            erro instanceof Error ? erro.message : String(erro)
+          }`,
+        );
+      });
+
     return resposta;
+  }
+
+  /**
+   * `POST /notifications/broadcast` — o comunicado do Administrador.
+   *
+   * Cria uma notificação para cada pessoa **ativa** da corporação (e o aviso no
+   * aparelho de cada uma). Quem não é Administrador não envia.
+   */
+  async broadcast(
+    user: AuthUser,
+    dto: { title: string; body: string },
+  ): Promise<{ created: number }> {
+    if (user.operationalRole !== 'ADMIN') {
+      throw new BusinessException(
+        403,
+        NOTIFICATION_ERROR_CODES.forbidden,
+        'Só o Administrador envia comunicado para o time.',
+      );
+    }
+
+    const pessoas = await this.prisma.user.findMany({
+      where: { tenantId: user.tenantId, status: 'ACTIVE' },
+      select: { id: true },
+    });
+
+    for (const pessoa of pessoas) {
+      await this.create({
+        tenantId: user.tenantId,
+        userId: pessoa.id,
+        type: NOTIFICATION_TYPES.adminBroadcast,
+        title: dto.title,
+        body: dto.body,
+        link: '/notificacoes',
+      });
+    }
+
+    return { created: pessoas.length };
   }
 
   // ------------------------------------------------------------ tarefas
