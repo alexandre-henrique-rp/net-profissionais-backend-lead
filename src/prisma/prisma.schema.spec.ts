@@ -61,6 +61,8 @@ const MODELOS_MVP = [
   // Notificações push no aparelho (Web Push) — assinatura e rastro de entrega.
   'PushSubscription',
   'PushDelivery',
+  // Preferência de notificação por pessoa num evento da agenda.
+  'AgendaEventNotificationSetting',
   // Módulo Tarefas (Módulo 08) — etapa 1: só o modelo de dados.
   'TaskAccess',
   'TaskPage',
@@ -337,5 +339,34 @@ describe('schema Prisma do MVP', () => {
         /task\s+Task\s+@relation\(fields: \[taskId\], references: \[id\], onDelete: Cascade\)/,
       );
     }
+  });
+
+  it('declara a preferência de notificação da agenda e a flag do cliente @spec:AC-393', () => {
+    const declarados = [...schema.matchAll(/^model (\w+) \{/gm)].map(
+      (match) => match[1],
+    );
+
+    expect(declarados).toContain('AgendaEventNotificationSetting');
+
+    const preferencia = blocoDoSchema('AgendaEventNotificationSetting');
+
+    expect(preferencia).toMatch(/@@unique\(\[eventId, userId\]\)/);
+    expect(preferencia).toMatch(/enabled\s+Boolean\s+@default\(true\)/);
+    expect(preferencia).toMatch(
+      /event\s+AgendaEvent\s+@relation\(fields: \[eventId\], references: \[id\], onDelete: Cascade\)/,
+    );
+    expect(preferencia).toMatch(
+      /user\s+User\s+@relation\(fields: \[userId\], references: \[id\], onDelete: Cascade\)/,
+    );
+
+    expect(blocoDoSchema('AgendaEvent')).toMatch(
+      /notifyClient\s+Boolean\s+@default\(true\)/,
+    );
+
+    // A tabela e a coluna também estão nas migrations.
+    expect(migrations).toMatch(/CREATE TABLE "AgendaEventNotificationSetting"/);
+    expect(migrations).toMatch(
+      /ADD COLUMN\s+"notifyClient" BOOLEAN NOT NULL DEFAULT true/,
+    );
   });
 });

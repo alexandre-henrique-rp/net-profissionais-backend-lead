@@ -159,17 +159,18 @@ model User {
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
 
-  tenant               Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  assignedLeads        TenantLead[]             @relation("AssignedLeads")
-  personalStages       Stage[]
-  agendaEvents         AgendaEvent[]
-  agendaParticipations AgendaEventParticipant[]
-  agendaComments       AgendaEventComment[]
-  agendaAttachments    AgendaEventAttachment[]
-  notifications        Notification[]
-  leadTasks            LeadTask[]
-  createdLeads         TenantLead[]             @relation("CreatedLeads")
-  timelineNotes        LeadTimelineNote[]
+  tenant                     Tenant                           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  assignedLeads              TenantLead[]                     @relation("AssignedLeads")
+  personalStages             Stage[]
+  agendaEvents               AgendaEvent[]
+  agendaParticipations       AgendaEventParticipant[]
+  agendaComments             AgendaEventComment[]
+  agendaAttachments          AgendaEventAttachment[]
+  agendaNotificationSettings AgendaEventNotificationSetting[]
+  notifications              Notification[]
+  leadTasks                  LeadTask[]
+  createdLeads               TenantLead[]                     @relation("CreatedLeads")
+  timelineNotes              LeadTimelineNote[]
 
   pushSubscriptions PushSubscription[]
   pushDeliveries    PushDelivery[]
@@ -248,20 +249,42 @@ model AgendaEvent {
   reminded5StartsAt  DateTime?
   /// Quando o dono (ou um Admin) marcou o evento como concluído; nulo = não concluído.
   completedAt        DateTime?
+  /// O cliente do lead recebe o lembrete por e-mail? Quem decide é o dono ou um Admin.
+  notifyClient       Boolean        @default(true)
   createdAt          DateTime       @default(now())
   updatedAt          DateTime       @updatedAt
 
-  tenant       Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  owner        User                     @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
-  tenantLead   TenantLead?              @relation(fields: [tenantLeadId], references: [id], onDelete: SetNull)
-  participants AgendaEventParticipant[]
-  subtasks     AgendaEventSubtask[]
-  comments     AgendaEventComment[]
-  attachments  AgendaEventAttachment[]
+  tenant               Tenant                           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  owner                User                             @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  tenantLead           TenantLead?                      @relation(fields: [tenantLeadId], references: [id], onDelete: SetNull)
+  participants         AgendaEventParticipant[]
+  subtasks             AgendaEventSubtask[]
+  comments             AgendaEventComment[]
+  attachments          AgendaEventAttachment[]
+  notificationSettings AgendaEventNotificationSetting[]
 
   @@index([tenantId, startsAt])
   @@index([ownerUserId, startsAt])
   @@index([tenantLeadId])
+}
+
+/// Preferência de notificação de uma pessoa num evento da agenda.
+///
+/// Só existe linha para quem mudou o padrão (ligado). Desligar afeta só quem
+/// desligou: o dono e os demais participantes continuam recebendo.
+model AgendaEventNotificationSetting {
+  id        String   @id @default(uuid()) @db.Uuid
+  eventId   String   @db.Uuid
+  userId    String   @db.Uuid
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  event AgendaEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user  User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, userId])
+  @@index([userId])
 }
 
 /// Pessoa relacionada a um evento da agenda.
