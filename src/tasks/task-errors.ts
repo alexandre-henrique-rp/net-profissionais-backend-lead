@@ -15,4 +15,10 @@ export const TASK_ERROR_CODES = {
   memberNotFound: 'TASK_PAGE_MEMBER_NOT_FOUND',
   /** Pessoa inativa, de outra corporação, inexistente ou sem acesso ao módulo. */
   invalidUsers: 'INVALID_USERS',
+  /** A coluna não existe nesta página. */
+  columnNotFound: 'TASK_COLUMN_NOT_FOUND',
+  /** A coluna ainda tem tarefa e nenhum destino foi informado. */
+  columnNotEmpty: 'COLUMN_NOT_EMPTY',
+  /** A tarefa não existe nesta corporação. */
+  taskNotFound: 'TASK_NOT_FOUND',
 } as const;

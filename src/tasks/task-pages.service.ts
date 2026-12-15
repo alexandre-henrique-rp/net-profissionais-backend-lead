@@ -158,11 +158,24 @@ export class TaskPagesService {
     user: AuthUser,
     pageId: string,
   ): Promise<TaskPageMemberResponse[]> {
-    await this.access.assertModuleAccess(user);
-    await this.findPage(pageId, user.tenantId);
-    await this.assertMemberOrAdmin(user, pageId);
+    await this.assertCanReadPage(user, pageId);
 
     return this.members(pageId);
+  }
+
+  /**
+   * Página que a pessoa pode abrir: módulo liberado, página da corporação e
+   * vínculo de membro (o Admin passa por cima).
+   *
+   * É o que os outros serviços do módulo usam antes de tocar em coluna ou
+   * tarefa — a regra de acesso fica num lugar só.
+   */
+  async assertCanReadPage(user: AuthUser, pageId: string) {
+    await this.access.assertModuleAccess(user);
+    const pagina = await this.findPage(pageId, user.tenantId);
+    await this.assertMemberOrAdmin(user, pageId);
+
+    return pagina;
   }
 
   /**
@@ -234,7 +247,7 @@ export class TaskPagesService {
   private async findPage(id: string, tenantId: string) {
     const pagina = await this.prisma.taskPage.findFirst({
       where: { id, tenantId },
-      select: { id: true },
+      select: { id: true, name: true, description: true },
     });
 
     if (!pagina) {
