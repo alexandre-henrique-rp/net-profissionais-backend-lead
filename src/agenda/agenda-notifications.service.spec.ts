@@ -60,6 +60,7 @@ describe('AgendaNotificationsService', () => {
           ownerUserId: DONO_ID,
           notifyClient: true,
           participants: [{ userId: PARTICIPANTE_ID }],
+          tenantLead: null,
         })),
       },
       agendaEventNotificationSetting: {
@@ -94,29 +95,43 @@ describe('AgendaNotificationsService', () => {
         },
       }),
     );
-    expect(doParticipante).toEqual({ enabled: false, notify_client: true });
+    expect(doParticipante).toEqual({
+      enabled: false,
+      notify_client: true,
+      client_email: null,
+    });
 
     // O dono não tem linha: a preferência dele continua ligada.
     const doDono = await service.get(dono, EVENTO_ID);
 
-    expect(doDono).toEqual({ enabled: true, notify_client: true });
+    expect(doDono).toEqual({
+      enabled: true,
+      notify_client: true,
+      client_email: null,
+    });
   });
 
   it('lê a preferência gravada e a flag do cliente @spec:AC-394', async () => {
     const preferencia = await service.get(participante, EVENTO_ID);
 
-    expect(preferencia).toEqual({ enabled: false, notify_client: true });
+    expect(preferencia).toEqual({
+      enabled: false,
+      notify_client: true,
+      client_email: null,
+    });
 
     prisma.agendaEvent.findFirst.mockResolvedValue({
       id: EVENTO_ID,
       ownerUserId: DONO_ID,
       notifyClient: false,
       participants: [{ userId: PARTICIPANTE_ID }],
+      tenantLead: null,
     });
 
     await expect(service.get(dono, EVENTO_ID)).resolves.toEqual({
       enabled: true,
       notify_client: false,
+      client_email: null,
     });
   });
 
@@ -154,5 +169,65 @@ describe('AgendaNotificationsService', () => {
 
     expect(erro.getStatus()).toBe(404);
     expect(erro.code).toBe('EVENT_NOT_FOUND');
+  });
+
+  it('devolve o e-mail do contato principal do lead @spec:AC-403', async () => {
+    prisma.agendaEvent.findFirst.mockResolvedValue({
+      id: EVENTO_ID,
+      ownerUserId: DONO_ID,
+      notifyClient: true,
+      participants: [{ userId: PARTICIPANTE_ID }],
+      tenantLead: {
+        lead: { contacts: [{ email: 'contato@solarvilla.test' }] },
+      },
+    });
+
+    await expect(service.get(dono, EVENTO_ID)).resolves.toEqual({
+      enabled: true,
+      notify_client: true,
+      client_email: 'contato@solarvilla.test',
+    });
+
+    // A escrita devolve o mesmo contrato da leitura.
+    await expect(
+      service.update(participante, EVENTO_ID, { enabled: false }),
+    ).resolves.toEqual({
+      enabled: false,
+      notify_client: true,
+      client_email: 'contato@solarvilla.test',
+    });
+  });
+
+  it('devolve vazio sem lead ou sem e-mail no contato principal @spec:AC-403', async () => {
+    prisma.agendaEvent.findFirst.mockResolvedValue({
+      id: EVENTO_ID,
+      ownerUserId: DONO_ID,
+      notifyClient: true,
+      participants: [{ userId: PARTICIPANTE_ID }],
+      tenantLead: { lead: { contacts: [] } },
+    });
+
+    await expect(service.get(dono, EVENTO_ID)).resolves.toMatchObject({
+      client_email: null,
+    });
+  });
+
+  it('busca só o contato principal com e-mail @spec:AC-403', async () => {
+    await service.get(dono, EVENTO_ID);
+
+    const consulta = prisma.agendaEvent.findFirst.mock.calls[0][0] as {
+      select: {
+        tenantLead: {
+          select: { lead: { select: { contacts: unknown } } };
+        };
+      };
+    };
+
+    expect(consulta.select.tenantLead.select.lead.select.contacts).toEqual(
+      expect.objectContaining({
+        where: { isPrimary: true, email: { not: null } },
+        take: 1,
+      }),
+    );
   });
 });

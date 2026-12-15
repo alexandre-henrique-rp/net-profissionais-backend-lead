@@ -16,6 +16,12 @@ export interface AgendaNotificationPreference {
   enabled: boolean;
   /** O cliente do lead recebe o lembrete? Decide o dono ou um Administrador. */
   notify_client: boolean;
+  /**
+   * E-mail do contato principal do lead — é para onde o lembrete do cliente
+   * vai. `null` quando o evento não tem lead ou o contato principal não tem
+   * e-mail. A tela mostra o endereço ou o aviso "cliente sem e-mail".
+   */
+  client_email: string | null;
 }
 
 interface EventoComParticipantes {
@@ -23,6 +29,7 @@ interface EventoComParticipantes {
   ownerUserId: string;
   notifyClient: boolean;
   participants: { userId: string }[];
+  tenantLead: { lead: { contacts: { email: string | null }[] } } | null;
 }
 
 /**
@@ -30,6 +37,10 @@ interface EventoComParticipantes {
  *
  * A preferência é **por pessoa**: desligar afeta só quem desligou — o dono e os
  * demais participantes continuam recebendo. Sem linha, vale o padrão ligado.
+ *
+ * O e-mail do cliente vem junto porque a tela precisa mostrá-lo ao lado do
+ * toggle: a ficha do lead (`GET /leads/:id`) é restrita ao vendedor da
+ * carteira e responderia 403 para os outros participantes do evento.
  */
 @Injectable()
 export class AgendaNotificationsService {
@@ -51,6 +62,7 @@ export class AgendaNotificationsService {
     return {
       enabled: preferencia?.enabled ?? true,
       notify_client: evento.notifyClient,
+      client_email: clientEmail(evento),
     };
   }
 
@@ -68,7 +80,11 @@ export class AgendaNotificationsService {
       create: { eventId: evento.id, userId: user.userId, enabled: dto.enabled },
     });
 
-    return { enabled: dto.enabled, notify_client: evento.notifyClient };
+    return {
+      enabled: dto.enabled,
+      notify_client: evento.notifyClient,
+      client_email: clientEmail(evento),
+    };
   }
 
   // ------------------------------------------------------------------ interno
@@ -84,6 +100,19 @@ export class AgendaNotificationsService {
         ownerUserId: true,
         notifyClient: true,
         participants: { select: { userId: true } },
+        tenantLead: {
+          select: {
+            lead: {
+              select: {
+                contacts: {
+                  where: { isPrimary: true, email: { not: null } },
+                  select: { email: true },
+                  take: 1,
+                },
+              },
+            },
+          },
+        },
       },
     });
 
@@ -111,4 +140,9 @@ export class AgendaNotificationsService {
 
     return evento;
   }
+}
+
+/** E-mail do contato principal do lead (a consulta já traz só quem tem e-mail). */
+function clientEmail(evento: EventoComParticipantes): string | null {
+  return evento.tenantLead?.lead.contacts[0]?.email ?? null;
 }
