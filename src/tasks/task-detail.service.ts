@@ -18,6 +18,24 @@ export interface TaskDetailSubtask {
   position: number;
 }
 
+/** Comentário como o painel a exibe. */
+export interface TaskDetailComment {
+  id: string;
+  author_id: string | null;
+  author_name: string;
+  content: string;
+  created_at: Date;
+  updated_at: Date;
+}
+
+/** Quem já abriu a tarefa, com a primeira e a última vez. */
+export interface TaskDetailView {
+  user_id: string;
+  name: string;
+  first_viewed_at: Date;
+  last_viewed_at: Date;
+}
+
 /** Tarefa completa: o que o painel mostra. */
 export interface TaskDetail {
   id: string;
@@ -37,6 +55,8 @@ export interface TaskDetail {
   subtasks: TaskDetailSubtask[];
   subtasks_total: number;
   subtasks_done: number;
+  comments: TaskDetailComment[];
+  views: TaskDetailView[];
 }
 
 const DETAIL_SELECT = {
@@ -93,17 +113,40 @@ export class TaskDetailService {
     private readonly board: TaskBoardService,
   ) {}
 
-  /** `GET /tasks/:id` — a tarefa completa, com subtarefas e progresso. */
+  /** `GET /tasks/:id` — a tarefa completa, com subtarefas, comentários e quem já viu. */
   async get(user: AuthUser, taskId: string): Promise<TaskDetail> {
     const tarefa = await this.loadTask(user, taskId);
 
-    const subtarefas = await this.prisma.taskSubtask.findMany({
-      where: { taskId: tarefa.id },
-      orderBy: [{ position: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-      select: { id: true, title: true, completed: true, position: true },
-    });
+    const [subtarefas, comentarios, visualizacoes] = await Promise.all([
+      this.prisma.taskSubtask.findMany({
+        where: { taskId: tarefa.id },
+        orderBy: [{ position: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+        select: { id: true, title: true, completed: true, position: true },
+      }),
+      this.prisma.taskComment.findMany({
+        where: { taskId: tarefa.id },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        select: {
+          id: true,
+          userId: true,
+          authorName: true,
+          content: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      }),
+      this.prisma.taskView.findMany({
+        where: { taskId: tarefa.id },
+        orderBy: { lastViewedAt: 'desc' },
+        select: {
+          firstViewedAt: true,
+          lastViewedAt: true,
+          user: { select: { id: true, name: true } },
+        },
+      }),
+    ]);
 
-    return toDetail(tarefa, subtarefas);
+    return toDetail(tarefa, subtarefas, comentarios, visualizacoes);
   }
 
   /** `PATCH /tasks/:id` — campos do painel e/ou mover. */
@@ -377,10 +420,23 @@ export class TaskDetailService {
   }
 }
 
-/** `Task` do Prisma + subtarefas → tarefa como o painel exibe. */
+/** `Task` do Prisma + subtarefas, comentários e visualizações → tarefa como o painel exibe. */
 function toDetail(
   tarefa: TarefaDetalhe,
   subtarefas: TaskDetailSubtask[],
+  comentarios: {
+    id: string;
+    userId: string | null;
+    authorName: string;
+    content: string;
+    createdAt: Date;
+    updatedAt: Date;
+  }[],
+  visualizacoes: {
+    firstViewedAt: Date;
+    lastViewedAt: Date;
+    user: { id: string; name: string };
+  }[],
 ): TaskDetail {
   return {
     id: tarefa.id,
@@ -404,5 +460,19 @@ function toDetail(
     subtasks: subtarefas,
     subtasks_total: subtarefas.length,
     subtasks_done: subtarefas.filter((subtarefa) => subtarefa.completed).length,
+    comments: comentarios.map((comentario) => ({
+      id: comentario.id,
+      author_id: comentario.userId,
+      author_name: comentario.authorName,
+      content: comentario.content,
+      created_at: comentario.createdAt,
+      updated_at: comentario.updatedAt,
+    })),
+    views: visualizacoes.map((visualizacao) => ({
+      user_id: visualizacao.user.id,
+      name: visualizacao.user.name,
+      first_viewed_at: visualizacao.firstViewedAt,
+      last_viewed_at: visualizacao.lastViewedAt,
+    })),
   };
 }

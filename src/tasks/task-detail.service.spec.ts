@@ -105,6 +105,8 @@ describe('TaskDetailService', () => {
       delete: ReturnType<typeof vi.fn>;
     };
     taskSubtask: { findMany: ReturnType<typeof vi.fn> };
+    taskComment: { findMany: ReturnType<typeof vi.fn> };
+    taskView: { findMany: ReturnType<typeof vi.fn> };
     taskParticipant: {
       createMany: ReturnType<typeof vi.fn>;
       deleteMany: ReturnType<typeof vi.fn>;
@@ -152,6 +154,8 @@ describe('TaskDetailService', () => {
           },
         ]),
       },
+      taskComment: { findMany: vi.fn(async () => []) },
+      taskView: { findMany: vi.fn(async () => []) },
       taskParticipant: {
         createMany: vi.fn(async () => ({ count: 1 })),
         deleteMany: vi.fn(async () => ({ count: 1 })),

@@ -5,6 +5,8 @@ import { TaskBoardController } from './task-board.controller.js';
 import { TaskBoardService } from './task-board.service.js';
 import { TaskColumnsController } from './task-columns.controller.js';
 import { TaskColumnsService } from './task-columns.service.js';
+import { TaskCommentsController } from './task-comments.controller.js';
+import { TaskCommentsService } from './task-comments.service.js';
 import { TaskDetailService } from './task-detail.service.js';
 import { TaskLabelsController } from './task-labels.controller.js';
 import { TaskLabelsService } from './task-labels.service.js';
@@ -13,6 +15,8 @@ import { TaskPagesService } from './task-pages.service.js';
 import { TaskSubtasksController } from './task-subtasks.controller.js';
 import { TaskSubtasksService } from './task-subtasks.service.js';
 import { TaskTasksController } from './task-tasks.controller.js';
+import { TaskViewsController } from './task-views.controller.js';
+import { TaskViewsService } from './task-views.service.js';
 
 /**
  * Módulo Tarefas (Módulo 08).
@@ -33,6 +37,8 @@ import { TaskTasksController } from './task-tasks.controller.js';
     TaskBoardController,
     TaskLabelsController,
     TaskSubtasksController,
+    TaskCommentsController,
+    TaskViewsController,
     TaskTasksController,
   ],
   providers: [
@@ -43,6 +49,8 @@ import { TaskTasksController } from './task-tasks.controller.js';
     TaskDetailService,
     TaskSubtasksService,
     TaskLabelsService,
+    TaskCommentsService,
+    TaskViewsService,
   ],
   exports: [
     TaskAccessService,
@@ -52,6 +60,8 @@ import { TaskTasksController } from './task-tasks.controller.js';
     TaskDetailService,
     TaskSubtasksService,
     TaskLabelsService,
+    TaskCommentsService,
+    TaskViewsService,
   ],
 })
 export class TasksModule {}

@@ -31,4 +31,6 @@ export const TASK_ERROR_CODES = {
   labelNameInUse: 'TASK_LABEL_NAME_IN_USE',
   /** A pessoa não é participante desta tarefa. */
   participantNotFound: 'TASK_PARTICIPANT_NOT_FOUND',
+  /** O comentário não existe nesta tarefa. */
+  commentNotFound: 'TASK_COMMENT_NOT_FOUND',
 } as const;
