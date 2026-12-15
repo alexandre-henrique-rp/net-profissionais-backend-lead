@@ -21,4 +21,14 @@ export const TASK_ERROR_CODES = {
   columnNotEmpty: 'COLUMN_NOT_EMPTY',
   /** A tarefa não existe nesta corporação. */
   taskNotFound: 'TASK_NOT_FOUND',
+  /** A subtarefa não existe nesta tarefa. */
+  subtaskNotFound: 'TASK_SUBTASK_NOT_FOUND',
+  /** A lista de reordenação não bate com as subtarefas atuais. */
+  subtaskOrderMismatch: 'TASK_SUBTASK_ORDER_MISMATCH',
+  /** A etiqueta não existe nesta página. */
+  labelNotFound: 'TASK_LABEL_NOT_FOUND',
+  /** Já existe etiqueta com esse nome na página. */
+  labelNameInUse: 'TASK_LABEL_NAME_IN_USE',
+  /** A pessoa não é participante desta tarefa. */
+  participantNotFound: 'TASK_PARTICIPANT_NOT_FOUND',
 } as const;

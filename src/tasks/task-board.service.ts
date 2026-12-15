@@ -2,13 +2,17 @@ import { Injectable } from '@nestjs/common';
 import type { AuthUser } from '../common/auth/auth.types.js';
 import { BusinessException } from '../common/errors/business.exception.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import type { CreateTaskDto, UpdateTaskDto } from './dto/task-board.dto.js';
+import type {
+  CreateTaskDto,
+  TaskPriorityValue,
+  UpdateTaskDto,
+} from './dto/task-board.dto.js';
 import { TASK_ERROR_CODES } from './task-errors.js';
 import { isUuid } from './task-ids.js';
 import { TaskPagesService } from './task-pages.service.js';
 
 /** Prioridade da tarefa — os mesmos quatro níveis do enum do banco. */
-export type TaskPriorityValue = 'BAIXA' | 'NORMAL' | 'ALTA' | 'URGENTE';
+export type { TaskPriorityValue };
 
 /** Card do quadro: o que o card mostra e o que a Lista mostra. */
 export interface TaskBoardCard {

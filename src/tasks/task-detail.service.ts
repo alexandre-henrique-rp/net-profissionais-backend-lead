@@ -1,0 +1,408 @@
+import { Injectable } from '@nestjs/common';
+import type { AuthUser } from '../common/auth/auth.types.js';
+import { BusinessException } from '../common/errors/business.exception.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import type { TaskPriorityValue, UpdateTaskDto } from './dto/task-board.dto.js';
+import type { LinkTaskLabelDto } from './dto/task-label.dto.js';
+import type { AddTaskParticipantDto } from './dto/task-participant.dto.js';
+import { TaskBoardService } from './task-board.service.js';
+import { TASK_ERROR_CODES } from './task-errors.js';
+import { isUuid } from './task-ids.js';
+import { TaskPagesService } from './task-pages.service.js';
+
+/** Subtarefa como o painel a exibe. */
+export interface TaskDetailSubtask {
+  id: string;
+  title: string;
+  completed: boolean;
+  position: number;
+}
+
+/** Tarefa completa: o que o painel mostra. */
+export interface TaskDetail {
+  id: string;
+  page_id: string;
+  column_id: string;
+  title: string;
+  description: string | null;
+  priority: TaskPriorityValue;
+  due_at: Date | null;
+  completed_at: Date | null;
+  position: number;
+  created_at: Date;
+  created_by: { id: string; name: string } | null;
+  assignee: { id: string; name: string } | null;
+  participants: { id: string; name: string }[];
+  labels: { id: string; name: string; color_hex: string }[];
+  subtasks: TaskDetailSubtask[];
+  subtasks_total: number;
+  subtasks_done: number;
+}
+
+const DETAIL_SELECT = {
+  id: true,
+  pageId: true,
+  columnId: true,
+  title: true,
+  description: true,
+  priority: true,
+  dueAt: true,
+  completedAt: true,
+  position: true,
+  createdAt: true,
+  createdById: true,
+  createdBy: { select: { id: true, name: true } },
+  assignee: { select: { id: true, name: true } },
+  participants: { select: { user: { select: { id: true, name: true } } } },
+  labels: {
+    select: { label: { select: { id: true, name: true, colorHex: true } } },
+  },
+} as const;
+
+interface TarefaDetalhe {
+  id: string;
+  pageId: string;
+  columnId: string;
+  title: string;
+  description: string | null;
+  priority: TaskPriorityValue;
+  dueAt: Date | null;
+  completedAt: Date | null;
+  position: number;
+  createdAt: Date;
+  createdById: string | null;
+  createdBy: { id: string; name: string } | null;
+  assignee: { id: string; name: string } | null;
+  participants: { user: { id: string; name: string } }[];
+  labels: { label: { id: string; name: string; colorHex: string } }[];
+}
+
+/**
+ * Painel da tarefa: a tarefa completa, a edição dos campos, os participantes,
+ * as etiquetas da tarefa e a exclusão.
+ *
+ * Mover continua no `TaskBoardService`; aqui só os campos. Responsável e
+ * participante precisam ser membros da página — quem não é membro não consegue
+ * abrir a página para ver a tarefa.
+ */
+@Injectable()
+export class TaskDetailService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly pages: TaskPagesService,
+    private readonly board: TaskBoardService,
+  ) {}
+
+  /** `GET /tasks/:id` — a tarefa completa, com subtarefas e progresso. */
+  async get(user: AuthUser, taskId: string): Promise<TaskDetail> {
+    const tarefa = await this.loadTask(user, taskId);
+
+    const subtarefas = await this.prisma.taskSubtask.findMany({
+      where: { taskId: tarefa.id },
+      orderBy: [{ position: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+      select: { id: true, title: true, completed: true, position: true },
+    });
+
+    return toDetail(tarefa, subtarefas);
+  }
+
+  /** `PATCH /tasks/:id` — campos do painel e/ou mover. */
+  async update(
+    user: AuthUser,
+    taskId: string,
+    dto: UpdateTaskDto,
+  ): Promise<TaskDetail> {
+    const tarefa = await this.loadTask(user, taskId);
+
+    if (dto.column_id !== undefined || dto.position !== undefined) {
+      await this.board.moveTask(user, taskId, {
+        column_id: dto.column_id,
+        position: dto.position,
+      });
+    }
+
+    const dados: Record<string, unknown> = {};
+
+    if (dto.title !== undefined) dados.title = dto.title;
+    if (dto.description !== undefined) {
+      dados.description = dto.description ? dto.description : null;
+    }
+    if (dto.priority !== undefined) dados.priority = dto.priority;
+    if (dto.due_at !== undefined) {
+      dados.dueAt = dto.due_at ? new Date(dto.due_at) : null;
+    }
+    if (dto.assignee_id !== undefined) {
+      if (dto.assignee_id === null) {
+        dados.assigneeId = null;
+      } else {
+        await this.assertPageMembers(user.tenantId, tarefa.pageId, [
+          dto.assignee_id,
+        ]);
+        dados.assigneeId = dto.assignee_id;
+      }
+    }
+
+    if (Object.keys(dados).length > 0) {
+      await this.prisma.task.update({ where: { id: tarefa.id }, data: dados });
+    }
+
+    return this.get(user, taskId);
+  }
+
+  /** `DELETE /tasks/:id` — só quem criou ou o Administrador. */
+  async remove(
+    user: AuthUser,
+    taskId: string,
+  ): Promise<{ deleted: true; id: string }> {
+    const tarefa = await this.loadTask(user, taskId);
+
+    if (
+      user.operationalRole !== 'ADMIN' &&
+      tarefa.createdById !== user.userId
+    ) {
+      throw new BusinessException(
+        403,
+        TASK_ERROR_CODES.forbidden,
+        'Só quem criou a tarefa ou o Administrador pode excluí-la.',
+      );
+    }
+
+    await this.prisma.task.delete({ where: { id: tarefa.id } });
+
+    return { deleted: true, id: tarefa.id };
+  }
+
+  /** `POST /tasks/:id/participants` — idempotente. */
+  async addParticipant(
+    user: AuthUser,
+    taskId: string,
+    dto: AddTaskParticipantDto,
+  ): Promise<{ id: string; name: string }[]> {
+    const tarefa = await this.loadTask(user, taskId);
+    await this.assertPageMembers(user.tenantId, tarefa.pageId, [dto.user_id]);
+
+    await this.prisma.taskParticipant.createMany({
+      data: [{ taskId: tarefa.id, userId: dto.user_id }],
+      skipDuplicates: true,
+    });
+
+    return this.participants(tarefa.id);
+  }
+
+  /** `DELETE /tasks/:id/participants/:userId`. */
+  async removeParticipant(
+    user: AuthUser,
+    taskId: string,
+    userId: string,
+  ): Promise<{ deleted: true; task_id: string; user_id: string }> {
+    const tarefa = await this.loadTask(user, taskId);
+
+    const removidos = await this.prisma.taskParticipant.deleteMany({
+      where: { taskId: tarefa.id, userId },
+    });
+
+    if (removidos.count === 0) {
+      throw new BusinessException(
+        404,
+        TASK_ERROR_CODES.participantNotFound,
+        'Esta pessoa não é participante desta tarefa.',
+      );
+    }
+
+    return { deleted: true, task_id: tarefa.id, user_id: userId };
+  }
+
+  /** `POST /tasks/:id/labels` — vincula uma etiqueta da página. */
+  async linkLabel(
+    user: AuthUser,
+    taskId: string,
+    dto: LinkTaskLabelDto,
+  ): Promise<{ id: string; name: string; color_hex: string }[]> {
+    const tarefa = await this.loadTask(user, taskId);
+
+    const etiqueta = isUuid(dto.label_id)
+      ? await this.prisma.taskLabel.findFirst({
+          where: { id: dto.label_id, pageId: tarefa.pageId },
+          select: { id: true },
+        })
+      : null;
+
+    if (!etiqueta) {
+      throw new BusinessException(
+        404,
+        TASK_ERROR_CODES.labelNotFound,
+        'A etiqueta não existe nesta página.',
+      );
+    }
+
+    await this.prisma.taskLabelLink.createMany({
+      data: [{ taskId: tarefa.id, labelId: etiqueta.id }],
+      skipDuplicates: true,
+    });
+
+    return this.labels(tarefa.id);
+  }
+
+  /** `DELETE /tasks/:id/labels/:labelId`. */
+  async unlinkLabel(
+    user: AuthUser,
+    taskId: string,
+    labelId: string,
+  ): Promise<{ deleted: true; task_id: string; label_id: string }> {
+    const tarefa = await this.loadTask(user, taskId);
+
+    const removidos = await this.prisma.taskLabelLink.deleteMany({
+      where: { taskId: tarefa.id, labelId },
+    });
+
+    if (removidos.count === 0) {
+      throw new BusinessException(
+        404,
+        TASK_ERROR_CODES.labelNotFound,
+        'Esta etiqueta não está na tarefa.',
+      );
+    }
+
+    return { deleted: true, task_id: tarefa.id, label_id: labelId };
+  }
+
+  // ------------------------------------------------------------------ interno
+
+  /**
+   * Tarefa que a pessoa pode mexer: existe na corporação e a página é dela.
+   *
+   * É o que os outros serviços do módulo (subtarefas) usam antes de escrever.
+   */
+  async assertCanEditTask(
+    user: AuthUser,
+    taskId: string,
+  ): Promise<{ id: string; pageId: string }> {
+    const tarefa = await this.loadTask(user, taskId);
+
+    return { id: tarefa.id, pageId: tarefa.pageId };
+  }
+
+  private async loadTask(
+    user: AuthUser,
+    taskId: string,
+  ): Promise<TarefaDetalhe> {
+    const tarefa = isUuid(taskId)
+      ? await this.prisma.task.findFirst({
+          where: { id: taskId, tenantId: user.tenantId },
+          select: DETAIL_SELECT,
+        })
+      : null;
+
+    if (!tarefa) {
+      throw new BusinessException(
+        404,
+        TASK_ERROR_CODES.taskNotFound,
+        'Tarefa não encontrada nesta corporação.',
+      );
+    }
+
+    await this.pages.assertCanReadPage(user, tarefa.pageId);
+
+    return tarefa;
+  }
+
+  private async participants(
+    taskId: string,
+  ): Promise<{ id: string; name: string }[]> {
+    const participantes = await this.prisma.taskParticipant.findMany({
+      where: { taskId },
+      orderBy: { createdAt: 'asc' },
+      select: { user: { select: { id: true, name: true } } },
+    });
+
+    return participantes.map((participante) => participante.user);
+  }
+
+  private async labels(
+    taskId: string,
+  ): Promise<{ id: string; name: string; color_hex: string }[]> {
+    const vinculos = await this.prisma.taskLabelLink.findMany({
+      where: { taskId },
+      orderBy: { id: 'asc' },
+      select: { label: { select: { id: true, name: true, colorHex: true } } },
+    });
+
+    return vinculos.map((vinculo) => ({
+      id: vinculo.label.id,
+      name: vinculo.label.name,
+      color_hex: vinculo.label.colorHex,
+    }));
+  }
+
+  /**
+   * Só entra como responsável ou participante quem é usuário ativo da
+   * corporação **e** membro da página (ou Administrador).
+   */
+  private async assertPageMembers(
+    tenantId: string,
+    pageId: string,
+    userIds: string[],
+  ): Promise<void> {
+    const unicos = [...new Set(userIds)];
+    const [usuarios, membros] = await Promise.all([
+      this.prisma.user.findMany({
+        where: { tenantId, id: { in: unicos } },
+        select: { id: true, status: true, operationalRole: true },
+      }),
+      this.prisma.taskPageMember.findMany({
+        where: { pageId, userId: { in: unicos } },
+        select: { userId: true },
+      }),
+    ]);
+
+    const porId = new Map(usuarios.map((usuario) => [usuario.id, usuario]));
+    const ehMembro = new Set(membros.map((membro) => membro.userId));
+
+    const invalidos = unicos.filter((id) => {
+      const usuario = porId.get(id);
+
+      if (!usuario || usuario.status !== 'ACTIVE') return true;
+
+      return usuario.operationalRole !== 'ADMIN' && !ehMembro.has(id);
+    });
+
+    if (invalidos.length > 0) {
+      throw new BusinessException(
+        422,
+        TASK_ERROR_CODES.invalidUsers,
+        'Só membros ativos desta página podem ser responsáveis ou participantes.',
+        { user_ids: invalidos },
+      );
+    }
+  }
+}
+
+/** `Task` do Prisma + subtarefas → tarefa como o painel exibe. */
+function toDetail(
+  tarefa: TarefaDetalhe,
+  subtarefas: TaskDetailSubtask[],
+): TaskDetail {
+  return {
+    id: tarefa.id,
+    page_id: tarefa.pageId,
+    column_id: tarefa.columnId,
+    title: tarefa.title,
+    description: tarefa.description,
+    priority: tarefa.priority,
+    due_at: tarefa.dueAt,
+    completed_at: tarefa.completedAt,
+    position: tarefa.position,
+    created_at: tarefa.createdAt,
+    created_by: tarefa.createdBy,
+    assignee: tarefa.assignee,
+    participants: tarefa.participants.map((participante) => participante.user),
+    labels: tarefa.labels.map((vinculo) => ({
+      id: vinculo.label.id,
+      name: vinculo.label.name,
+      color_hex: vinculo.label.colorHex,
+    })),
+    subtasks: subtarefas,
+    subtasks_total: subtarefas.length,
+    subtasks_done: subtarefas.filter((subtarefa) => subtarefa.completed).length,
+  };
+}

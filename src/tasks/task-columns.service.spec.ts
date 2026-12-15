@@ -230,7 +230,9 @@ describe('TaskColumnsService', () => {
         coluna({ id: OUTRA_COLUNA_ID, name: 'Fazendo', position: 1 }),
       ]);
 
-      const atualizada = await service.update(membro, COLUNA_ID, { position: 1 });
+      const atualizada = await service.update(membro, COLUNA_ID, {
+        position: 1,
+      });
 
       // A coluna movida entra no índice 1 e a que estava na 1 desce para 0.
       expect(tx.taskColumn.update).toHaveBeenCalledWith({
