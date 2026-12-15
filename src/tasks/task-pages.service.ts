@@ -1,0 +1,344 @@
+import { Injectable } from '@nestjs/common';
+import type { AuthUser } from '../common/auth/auth.types.js';
+import { BusinessException } from '../common/errors/business.exception.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import type {
+  AddTaskPageMembersDto,
+  CreateTaskPageDto,
+  UpdateTaskPageDto,
+} from './dto/task-page.dto.js';
+import { TaskAccessService } from './task-access.service.js';
+import { TASK_ERROR_CODES } from './task-errors.js';
+
+/** Página de tarefas como a sidebar e a tela de gestão exibem. */
+export interface TaskPageResponse {
+  id: string;
+  name: string;
+  description: string | null;
+  position: number;
+  archived_at: Date | null;
+  created_at: Date;
+  created_by: { id: string; name: string } | null;
+  members_count: number;
+}
+
+/** Membro de uma página. */
+export interface TaskPageMemberResponse {
+  user_id: string;
+  name: string;
+  email: string;
+  added_at: Date;
+}
+
+interface PaginaComContagem {
+  id: string;
+  name: string;
+  description: string | null;
+  position: number;
+  archivedAt: Date | null;
+  createdAt: Date;
+  createdBy: { id: string; name: string } | null;
+  _count: { members: number };
+}
+
+const PAGINA_SELECT = {
+  id: true,
+  name: true,
+  description: true,
+  position: true,
+  archivedAt: true,
+  createdAt: true,
+  createdBy: { select: { id: true, name: true } },
+  _count: { select: { members: true } },
+} as const;
+
+/**
+ * Páginas de tarefas e seus membros.
+ *
+ * Só o Administrador cria, edita, exclui página e escolhe membros. Ler a
+ * página e a lista de membros é de quem é membro — o Admin passa por cima.
+ * Página de outra corporação responde 404; página da qual a pessoa não é
+ * membro responde 403.
+ */
+@Injectable()
+export class TaskPagesService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly access: TaskAccessService,
+  ) {}
+
+  /** `GET /tasks/pages` — Admin vê todas; a pessoa vê as de que é membro. */
+  async list(user: AuthUser): Promise<TaskPageResponse[]> {
+    await this.access.assertModuleAccess(user);
+
+    const paginas = await this.prisma.taskPage.findMany({
+      where:
+        user.operationalRole === 'ADMIN'
+          ? { tenantId: user.tenantId }
+          : {
+              tenantId: user.tenantId,
+              members: { some: { userId: user.userId } },
+            },
+      orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
+      select: PAGINA_SELECT,
+    });
+
+    return paginas.map(toPageResponse);
+  }
+
+  /** `POST /tasks/pages` — o Administrador cria a página; sem posição, vai para o fim. */
+  async create(
+    user: AuthUser,
+    dto: CreateTaskPageDto,
+  ): Promise<TaskPageResponse> {
+    this.assertAdmin(user);
+
+    const { _max } = await this.prisma.taskPage.aggregate({
+      where: { tenantId: user.tenantId },
+      _max: { position: true },
+    });
+
+    const pagina = await this.prisma.taskPage.create({
+      data: {
+        tenantId: user.tenantId,
+        name: dto.name,
+        description: dto.description ?? null,
+        position: dto.position ?? (_max.position ?? -1) + 1,
+        createdById: user.userId,
+      },
+      select: PAGINA_SELECT,
+    });
+
+    return toPageResponse(pagina);
+  }
+
+  /** `PATCH /tasks/pages/:id` — o Administrador edita a página. */
+  async update(
+    user: AuthUser,
+    id: string,
+    dto: UpdateTaskPageDto,
+  ): Promise<TaskPageResponse> {
+    this.assertAdmin(user);
+    await this.findPage(id, user.tenantId);
+
+    const pagina = await this.prisma.taskPage.update({
+      where: { id },
+      data: {
+        ...(dto.name !== undefined ? { name: dto.name } : {}),
+        ...(dto.description !== undefined
+          ? { description: dto.description || null }
+          : {}),
+        ...(dto.position !== undefined ? { position: dto.position } : {}),
+      },
+      select: PAGINA_SELECT,
+    });
+
+    return toPageResponse(pagina);
+  }
+
+  /**
+   * `DELETE /tasks/pages/:id` — o Administrador exclui a página.
+   *
+   * As colunas, tarefas, membros e etiquetas vão junto (cascade do modelo).
+   */
+  async remove(
+    user: AuthUser,
+    id: string,
+  ): Promise<{ deleted: true; id: string }> {
+    this.assertAdmin(user);
+    await this.findPage(id, user.tenantId);
+
+    await this.prisma.taskPage.delete({ where: { id } });
+
+    return { deleted: true, id };
+  }
+
+  /** `GET /tasks/pages/:id/members` — membro ou Administrador. */
+  async listMembers(
+    user: AuthUser,
+    pageId: string,
+  ): Promise<TaskPageMemberResponse[]> {
+    await this.access.assertModuleAccess(user);
+    await this.findPage(pageId, user.tenantId);
+    await this.assertMemberOrAdmin(user, pageId);
+
+    return this.members(pageId);
+  }
+
+  /**
+   * `POST /tasks/pages/:id/members` — o Administrador escolhe quem entra.
+   *
+   * Idempotente (`skipDuplicates`): repetir não duplica nem erra.
+   */
+  async addMembers(
+    user: AuthUser,
+    pageId: string,
+    dto: AddTaskPageMembersDto,
+  ): Promise<TaskPageMemberResponse[]> {
+    this.assertAdmin(user);
+    await this.findPage(pageId, user.tenantId);
+    await this.assertEligibleMembers(user.tenantId, dto.user_ids);
+
+    await this.prisma.taskPageMember.createMany({
+      data: dto.user_ids.map((userId) => ({ pageId, userId })),
+      skipDuplicates: true,
+    });
+
+    return this.members(pageId);
+  }
+
+  /** `DELETE /tasks/pages/:id/members/:userId` — o Administrador tira alguém da página. */
+  async removeMember(
+    user: AuthUser,
+    pageId: string,
+    userId: string,
+  ): Promise<{ deleted: true; page_id: string; user_id: string }> {
+    this.assertAdmin(user);
+    await this.findPage(pageId, user.tenantId);
+
+    const removidos = await this.prisma.taskPageMember.deleteMany({
+      where: { pageId, userId },
+    });
+
+    if (removidos.count === 0) {
+      throw new BusinessException(
+        404,
+        TASK_ERROR_CODES.memberNotFound,
+        'Esta pessoa não é membro desta página de tarefas.',
+      );
+    }
+
+    return { deleted: true, page_id: pageId, user_id: userId };
+  }
+
+  // ------------------------------------------------------------------ interno
+
+  private async members(pageId: string): Promise<TaskPageMemberResponse[]> {
+    const membros = await this.prisma.taskPageMember.findMany({
+      where: { pageId },
+      orderBy: { createdAt: 'asc' },
+      select: {
+        createdAt: true,
+        user: { select: { id: true, name: true, email: true } },
+      },
+    });
+
+    return membros.map((membro) => ({
+      user_id: membro.user.id,
+      name: membro.user.name,
+      email: membro.user.email,
+      added_at: membro.createdAt,
+    }));
+  }
+
+  private async findPage(id: string, tenantId: string) {
+    const pagina = await this.prisma.taskPage.findFirst({
+      where: { id, tenantId },
+      select: { id: true },
+    });
+
+    if (!pagina) {
+      throw new BusinessException(
+        404,
+        TASK_ERROR_CODES.pageNotFound,
+        'Página de tarefas não encontrada nesta corporação.',
+      );
+    }
+
+    return pagina;
+  }
+
+  private async assertMemberOrAdmin(
+    user: AuthUser,
+    pageId: string,
+  ): Promise<void> {
+    if (user.operationalRole === 'ADMIN') {
+      return;
+    }
+
+    const vinculo = await this.prisma.taskPageMember.findFirst({
+      where: { pageId, userId: user.userId },
+      select: { id: true },
+    });
+
+    if (!vinculo) {
+      throw new BusinessException(
+        403,
+        TASK_ERROR_CODES.forbidden,
+        'Você não é membro desta página de tarefas.',
+      );
+    }
+  }
+
+  /**
+   * Só entra como membro quem é pessoa ativa da corporação **e** já tem acesso
+   * ao módulo (ou é Administrador). Sem isso sobraria membro que não consegue
+   * abrir a página, e o Admin não teria retorno do porquê.
+   */
+  private async assertEligibleMembers(
+    tenantId: string,
+    userIds: string[],
+  ): Promise<void> {
+    const unicos = [...new Set(userIds)];
+    const [usuarios, acessos] = await Promise.all([
+      this.prisma.user.findMany({
+        where: { tenantId, id: { in: unicos } },
+        select: { id: true, status: true, operationalRole: true },
+      }),
+      this.prisma.taskAccess.findMany({
+        where: { tenantId, userId: { in: unicos } },
+        select: { userId: true },
+      }),
+    ]);
+
+    const porId = new Map(usuarios.map((usuario) => [usuario.id, usuario]));
+    const comAcesso = new Set(acessos.map((acesso) => acesso.userId));
+
+    const invalidos = unicos.filter((id) => {
+      const usuario = porId.get(id);
+
+      if (!usuario || usuario.status !== 'ACTIVE') {
+        return true;
+      }
+
+      return usuario.operationalRole !== 'ADMIN' && !comAcesso.has(id);
+    });
+
+    if (invalidos.length > 0) {
+      throw new BusinessException(
+        422,
+        TASK_ERROR_CODES.invalidUsers,
+        'Só pessoas ativas desta corporação, com acesso ao módulo Tarefas, podem ser membros.',
+        { user_ids: invalidos },
+      );
+    }
+  }
+
+  private assertAdmin(user: AuthUser): void {
+    if (user.operationalRole === 'ADMIN') {
+      return;
+    }
+
+    throw new BusinessException(
+      403,
+      TASK_ERROR_CODES.forbidden,
+      'Somente o Administrador gerencia as páginas de tarefas.',
+    );
+  }
+}
+
+/** `TaskPage` do Prisma → página como a tela exibe. */
+function toPageResponse(pagina: PaginaComContagem): TaskPageResponse {
+  return {
+    id: pagina.id,
+    name: pagina.name,
+    description: pagina.description,
+    position: pagina.position,
+    archived_at: pagina.archivedAt,
+    created_at: pagina.createdAt,
+    created_by: pagina.createdBy
+      ? { id: pagina.createdBy.id, name: pagina.createdBy.name }
+      : null,
+    members_count: pagina._count.members,
+  };
+}
