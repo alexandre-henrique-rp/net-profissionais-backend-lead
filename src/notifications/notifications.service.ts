@@ -41,6 +41,7 @@ export interface LeadTaskResponse {
 export const NOTIFICATION_TYPES = {
   agendaReminder: 'AGENDA_REMINDER',
   leadTaskDue: 'LEAD_TASK_DUE',
+  taskReminder: 'TASK_REMINDER',
   pipelineChanged: 'PIPELINE_CHANGED',
   agendaChanged: 'AGENDA_CHANGED',
   adminBroadcast: 'ADMIN_BROADCAST',

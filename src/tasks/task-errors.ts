@@ -33,4 +33,6 @@ export const TASK_ERROR_CODES = {
   participantNotFound: 'TASK_PARTICIPANT_NOT_FOUND',
   /** O comentário não existe nesta tarefa. */
   commentNotFound: 'TASK_COMMENT_NOT_FOUND',
+  /** O lembrete não existe nesta tarefa — ou é de outra pessoa. */
+  reminderNotFound: 'TASK_REMINDER_NOT_FOUND',
 } as const;

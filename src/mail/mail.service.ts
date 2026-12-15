@@ -181,6 +181,44 @@ export class MailService {
     });
   }
 
+  /**
+   * Lembrete de uma tarefa do módulo Tarefas.
+   *
+   * `link` é um caminho interno (`/tarefas/:pageId?task=:taskId`) e vira URL
+   * absoluta — é por ele que a pessoa chega na tarefa a partir do e-mail.
+   */
+  async sendTaskReminder(params: {
+    to: string;
+    name: string;
+    taskTitle: string;
+    remindAt: Date;
+    link: string;
+  }): Promise<void> {
+    const quando = formatarInstante(params.remindAt);
+    const link = `${this.frontendBaseUrl}${params.link}`;
+
+    await this.send({
+      to: params.to,
+      subject: `Lembrete: ${params.taskTitle}`,
+      text: [
+        `Olá, ${params.name}.`,
+        '',
+        `Este é o lembrete da tarefa "${params.taskTitle}" (${quando}).`,
+        '',
+        `Abra a tarefa: ${link}`,
+        '',
+        'Este é um aviso automático do NetProfissionais.',
+      ].join('\n'),
+      html: this.layout(
+        `Olá, ${escapeHtml(params.name)}.`,
+        `Este é o lembrete da tarefa "${escapeHtml(params.taskTitle)}" (${quando}).`,
+        link,
+        'Abrir a tarefa',
+        'Este é um aviso automático do NetProfissionais.',
+      ),
+    });
+  }
+
   /** Envia ou apenas registra, conforme o modo do serviço. */
   private async send(message: {
     to: string;
