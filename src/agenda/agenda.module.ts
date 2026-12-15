@@ -11,6 +11,7 @@ import {
 import { AgendaRemindersScheduler } from './agenda-reminders.scheduler.js';
 import { AgendaRemindersService } from './agenda-reminders.service.js';
 import { AgendaExtrasService } from './agenda-extras.service.js';
+import { AgendaNotificationsService } from './agenda-notifications.service.js';
 import { AgendaService } from './agenda.service.js';
 
 /**
@@ -34,10 +35,16 @@ import { AgendaService } from './agenda.service.js';
   providers: [
     AgendaService,
     AgendaExtrasService,
+    AgendaNotificationsService,
     AgendaRemindersService,
     AgendaRemindersProcessor,
     AgendaRemindersScheduler,
   ],
-  exports: [AgendaService, AgendaExtrasService, AgendaRemindersService],
+  exports: [
+    AgendaService,
+    AgendaExtrasService,
+    AgendaNotificationsService,
+    AgendaRemindersService,
+  ],
 })
 export class AgendaModule {}

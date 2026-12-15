@@ -3,6 +3,7 @@ import { Transform, Type } from 'class-transformer';
 import {
   ArrayUnique,
   IsArray,
+  IsBoolean,
   IsEnum,
   IsISO8601,
   IsOptional,
@@ -89,6 +90,16 @@ export class CreateAgendaEventDto {
   @ArrayUnique()
   @IsUUID('4', { each: true })
   participant_ids?: string[];
+
+  @ApiPropertyOptional({
+    example: true,
+    description:
+      'O cliente do lead recebe o lembrete por e-mail? Ausente = ligado. Só o dono ou um Administrador decide.',
+  })
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  notify_client?: boolean;
 }
 
 /** Corpo do `PATCH /agenda/:id`. */
@@ -147,6 +158,16 @@ export class UpdateAgendaEventDto {
   @ArrayUnique()
   @IsUUID('4', { each: true })
   participant_ids?: string[];
+
+  @ApiPropertyOptional({
+    example: false,
+    description:
+      'Liga ou desliga o aviso ao cliente do lead (dono ou Administrador).',
+  })
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  notify_client?: boolean;
 }
 
 /** Filtros de `GET /agenda`. */

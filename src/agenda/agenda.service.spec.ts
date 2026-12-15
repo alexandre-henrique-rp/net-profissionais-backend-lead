@@ -51,6 +51,12 @@ const administrador: AuthUser = {
   operationalRole: 'ADMIN',
 };
 
+const participante: AuthUser = {
+  ...vendedor,
+  userId: PARTICIPANT_ID,
+  sessionId: 'sess-3',
+};
+
 /** Evento do banco como o `include` do serviço resolve. */
 function evento(overrides: Record<string, unknown> = {}) {
   return {
@@ -174,17 +180,19 @@ describe('AgendaService', () => {
       );
       const consulta = prisma.agendaEvent.findMany.mock.calls[0][0] as {
         select: Record<string, unknown> & {
-          participants: { select: { user: { select: Record<string, unknown> } } };
+          participants: {
+            select: { user: { select: Record<string, unknown> } };
+          };
         };
       };
       expect(consulta.select).not.toHaveProperty('location');
       expect(consulta.select).not.toHaveProperty('videoUrl');
-      expect(consulta.select.participants.select.user.select).not.toHaveProperty(
-        'colorHex',
-      );
-      expect(consulta.select.participants.select.user.select).not.toHaveProperty(
-        'operationalRole',
-      );
+      expect(
+        consulta.select.participants.select.user.select,
+      ).not.toHaveProperty('colorHex');
+      expect(
+        consulta.select.participants.select.user.select,
+      ).not.toHaveProperty('operationalRole');
       expect(resultado[0].owner.color_hex).toBe('#4f46e5');
       expect(resultado[0].starts_at).toEqual(new Date(INICIO));
       expect(resultado[0]).toMatchObject({
@@ -554,6 +562,52 @@ describe('AgendaService', () => {
         }),
       );
       expect(pessoas[0]).toHaveProperty('operational_role');
+    });
+  });
+
+  describe('aviso ao cliente', () => {
+    it('grava notify_client na criação e na edição @spec:AC-395', async () => {
+      await service.create(vendedor, {
+        title: 'Reunião com Solar Villa',
+        starts_at: INICIO,
+        ends_at: FIM,
+        notify_client: false,
+      });
+
+      expect(prisma.agendaEvent.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ notifyClient: false }),
+        }),
+      );
+
+      await service.update(vendedor, EVENTO_ID, { notify_client: false });
+
+      expect(prisma.agendaEvent.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ notifyClient: false }),
+        }),
+      );
+    });
+
+    it('liga o aviso ao cliente por padrão e só o dono ou o Admin edita @spec:AC-395', async () => {
+      await service.create(vendedor, {
+        title: 'Reunião com Solar Villa',
+        starts_at: INICIO,
+        ends_at: FIM,
+      });
+
+      expect(prisma.agendaEvent.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ notifyClient: true }),
+        }),
+      );
+
+      const erro = await catchBusinessError(
+        service.update(participante, EVENTO_ID, { notify_client: false }),
+      );
+
+      expect(erro.getStatus()).toBe(403);
+      expect(prisma.agendaEvent.update).not.toHaveBeenCalled();
     });
   });
 });

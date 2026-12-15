@@ -30,6 +30,7 @@ import {
   CreateAgendaEventDto,
   UpdateAgendaEventDto,
 } from './dto/agenda-event.dto.js';
+import { UpdateAgendaNotificationDto } from './dto/agenda-notification.dto.js';
 import {
   CreateAgendaCommentDto,
   CreateAgendaSubtaskDto,
@@ -40,6 +41,7 @@ import {
   MAX_ATTACHMENT_BYTES,
   type UploadedAgendaFile,
 } from './agenda-extras.service.js';
+import { AgendaNotificationsService } from './agenda-notifications.service.js';
 import { AgendaService } from './agenda.service.js';
 
 /**
@@ -55,6 +57,7 @@ export class AgendaController {
   constructor(
     private readonly agenda: AgendaService,
     private readonly extras: AgendaExtrasService,
+    private readonly notifications: AgendaNotificationsService,
   ) {}
 
   @Get()
@@ -89,7 +92,10 @@ export class AgendaController {
       'O dono é quem cria e o evento recebe a cor dele. `ends_at` precisa ser depois de `starts_at`.',
   })
   @ApiResponse({ status: 201, description: 'Evento criado.' })
-  @ApiResponse({ status: 400, description: '`INVALID_RANGE` — fim antes do início.' })
+  @ApiResponse({
+    status: 400,
+    description: '`INVALID_RANGE` — fim antes do início.',
+  })
   create(@Body() dto: CreateAgendaEventDto, @CurrentUser() user: AuthUser) {
     return this.agenda.create(user, dto);
   }
@@ -113,8 +119,7 @@ export class AgendaController {
   @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
   @ApiOperation({
     summary: 'Marca o evento como concluído (dono ou Administrador)',
-    description:
-      'Grava `completed_at`. Chamar de novo mantém a data original.',
+    description: 'Grava `completed_at`. Chamar de novo mantém a data original.',
   })
   @ApiResponse({ status: 200, description: 'Evento concluído.' })
   @ApiResponse({ status: 403, description: 'O evento é de outra pessoa.' })
@@ -151,10 +156,51 @@ export class AgendaController {
   @ApiOperation({
     summary: 'Subtarefas, comentários e anexos do agendamento',
   })
-  @ApiResponse({ status: 200, description: 'Detalhes colaborativos do evento.' })
+  @ApiResponse({
+    status: 200,
+    description: 'Detalhes colaborativos do evento.',
+  })
   @ApiResponse({ status: 404, description: '`EVENT_NOT_FOUND`.' })
   details(@Param('id') id: string, @CurrentUser() user: AuthUser) {
     return this.extras.getDetails(user, id);
+  }
+
+  @Get(':id/notifications')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @ApiOperation({
+    summary: 'A minha preferência de notificação e a flag do cliente',
+    description:
+      'A preferência é de quem chama; a flag do cliente é do evento e decide o dono ou um Administrador.',
+  })
+  @ApiResponse({ status: 200, description: '`{ enabled, notify_client }`.' })
+  @ApiResponse({
+    status: 403,
+    description: 'Não é dono, participante nem Administrador.',
+  })
+  @ApiResponse({ status: 404, description: '`EVENT_NOT_FOUND`.' })
+  getNotifications(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.notifications.get(user, id);
+  }
+
+  @Patch(':id/notifications')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @ApiOperation({
+    summary: 'Liga ou desliga a minha notificação do evento',
+    description:
+      'Mexe só na preferência de quem chama: os outros participantes continuam recebendo.',
+  })
+  @ApiResponse({ status: 200, description: 'Preferência atualizada.' })
+  @ApiResponse({
+    status: 403,
+    description: 'Não é dono, participante nem Administrador.',
+  })
+  @ApiResponse({ status: 404, description: '`EVENT_NOT_FOUND`.' })
+  updateNotifications(
+    @Param('id') id: string,
+    @Body() dto: UpdateAgendaNotificationDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.notifications.update(user, id, dto);
   }
 
   @Post(':id/subtasks')

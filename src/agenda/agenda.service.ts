@@ -260,6 +260,7 @@ export class AgendaService {
         location: dto.location ?? null,
         videoUrl: dto.video_url ?? null,
         priority: dto.priority ?? 'NORMAL',
+        notifyClient: dto.notify_client ?? true,
         startsAt: inicio,
         endsAt: fim,
         participants: {
@@ -325,6 +326,9 @@ export class AgendaService {
         ...(dto.location !== undefined ? { location: dto.location } : {}),
         ...(dto.video_url !== undefined ? { videoUrl: dto.video_url } : {}),
         ...(dto.priority !== undefined ? { priority: dto.priority } : {}),
+        ...(dto.notify_client !== undefined
+          ? { notifyClient: dto.notify_client }
+          : {}),
         ...(dto.starts_at !== undefined ? { startsAt: inicio } : {}),
         ...(dto.ends_at !== undefined ? { endsAt: fim } : {}),
         ...(dto.tenant_lead_id !== undefined
