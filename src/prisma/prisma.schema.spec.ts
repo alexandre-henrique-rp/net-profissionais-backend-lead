@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   CompanySize,
@@ -7,6 +7,7 @@ import {
   LeadTimelineNoteType,
   OperationalRole,
   PersonType,
+  TaskPriority,
   TenantLeadStatus,
   TenantSector,
   UserRole,
@@ -18,6 +19,9 @@ const schemaPath = fileURLToPath(
 );
 const migrationsDir = fileURLToPath(
   new URL('../../prisma/migrations', import.meta.url),
+);
+const modelosGeradosDir = fileURLToPath(
+  new URL('../generated/prisma/models', import.meta.url),
 );
 
 const schema = readFileSync(schemaPath, 'utf-8');
@@ -57,6 +61,35 @@ const MODELOS_MVP = [
   // Notificações push no aparelho (Web Push) — assinatura e rastro de entrega.
   'PushSubscription',
   'PushDelivery',
+  // Módulo Tarefas (Módulo 08) — etapa 1: só o modelo de dados.
+  'TaskAccess',
+  'TaskPage',
+  'TaskPageMember',
+  'TaskColumn',
+  'Task',
+  'TaskParticipant',
+  'TaskSubtask',
+  'TaskComment',
+  'TaskView',
+  'TaskReminder',
+  'TaskLabel',
+  'TaskLabelLink',
+];
+
+/** As 12 tabelas do módulo Tarefas, na ordem em que a migration as cria. */
+const MODELOS_TAREFAS = [
+  'TaskAccess',
+  'TaskPage',
+  'TaskPageMember',
+  'TaskColumn',
+  'Task',
+  'TaskParticipant',
+  'TaskSubtask',
+  'TaskComment',
+  'TaskView',
+  'TaskReminder',
+  'TaskLabel',
+  'TaskLabelLink',
 ];
 
 const blocoDoSchema = (nome: string): string => {
@@ -179,5 +212,130 @@ describe('schema Prisma do MVP', () => {
     ].map((match) => match[1]);
 
     expect(tabelasDoSchema.sort()).toEqual(tabelasDasMigrations.sort());
+  });
+
+  it('declara as 12 tabelas do módulo Tarefas e a prioridade da tarefa @spec:AC-357', () => {
+    const declarados = [...schema.matchAll(/^model (\w+) \{/gm)].map(
+      (match) => match[1],
+    );
+
+    for (const modelo of MODELOS_TAREFAS) {
+      expect(declarados).toContain(modelo);
+      // O arquivo gerado é a prova de que o cliente foi regenerado depois do schema.
+      expect(existsSync(`${modelosGeradosDir}/${modelo}.ts`)).toBe(true);
+    }
+
+    expect(TaskPriority).toEqual({
+      BAIXA: 'BAIXA',
+      NORMAL: 'NORMAL',
+      ALTA: 'ALTA',
+      URGENTE: 'URGENTE',
+    });
+  });
+
+  it('mantém as tabelas do módulo Tarefas em sincronia com as migrations @spec:AC-358', () => {
+    const tabelasDoSchema = new Set(
+      [...schema.matchAll(/^model (\w+) \{/gm)].map((match) => match[1]),
+    );
+    const tabelasDasMigrations = new Set(
+      [...migrations.matchAll(/^CREATE TABLE "([^"]+)"/gm)].map(
+        (match) => match[1],
+      ),
+    );
+
+    for (const modelo of MODELOS_TAREFAS) {
+      expect(tabelasDoSchema.has(modelo)).toBe(true);
+      expect(tabelasDasMigrations.has(modelo)).toBe(true);
+    }
+    expect([...tabelasDoSchema].sort()).toEqual(
+      [...tabelasDasMigrations].sort(),
+    );
+  });
+
+  it('não deixa repetir acesso, membro, participante, visualização, etiqueta nem vínculo @spec:AC-359', () => {
+    expect(blocoDoSchema('TaskAccess')).toMatch(
+      /@@unique\(\[tenantId, userId\]\)/,
+    );
+    expect(blocoDoSchema('TaskPageMember')).toMatch(
+      /@@unique\(\[pageId, userId\]\)/,
+    );
+    expect(blocoDoSchema('TaskParticipant')).toMatch(
+      /@@unique\(\[taskId, userId\]\)/,
+    );
+    expect(blocoDoSchema('TaskView')).toMatch(/@@unique\(\[taskId, userId\]\)/);
+    expect(blocoDoSchema('TaskLabel')).toMatch(/@@unique\(\[pageId, name\]\)/);
+    expect(blocoDoSchema('TaskLabelLink')).toMatch(
+      /@@unique\(\[taskId, labelId\]\)/,
+    );
+  });
+
+  it('indexa o quadro, a agenda de tarefas e os lembretes @spec:AC-360', () => {
+    const tarefa = blocoDoSchema('Task');
+    expect(tarefa).toMatch(
+      /@@index\(\[tenantId, pageId, columnId, position\]\)/,
+    );
+    expect(tarefa).toMatch(/@@index\(\[tenantId, assigneeId, dueAt\]\)/);
+    expect(tarefa).toMatch(/@@index\(\[tenantId, dueAt\]\)/);
+    expect(blocoDoSchema('TaskColumn')).toMatch(
+      /@@index\(\[pageId, position\]\)/,
+    );
+    expect(blocoDoSchema('TaskSubtask')).toMatch(
+      /@@index\(\[taskId, position, createdAt\]\)/,
+    );
+    expect(blocoDoSchema('TaskComment')).toMatch(
+      /@@index\(\[taskId, createdAt\]\)/,
+    );
+    expect(blocoDoSchema('TaskReminder')).toMatch(
+      /@@index\(\[remindAt, sentAt\]\)/,
+    );
+    expect(blocoDoSchema('TaskParticipant')).toMatch(/@@index\(\[userId\]\)/);
+    expect(blocoDoSchema('TaskView')).toMatch(/@@index\(\[userId\]\)/);
+  });
+
+  it('recusa excluir coluna com tarefa e preserva o histórico de quem criou @spec:AC-361', () => {
+    const tarefa = blocoDoSchema('Task');
+    expect(tarefa).toMatch(
+      /column\s+TaskColumn\s+@relation\(fields: \[columnId\], references: \[id\], onDelete: Restrict\)/,
+    );
+    expect(tarefa).toMatch(
+      /page\s+TaskPage\s+@relation\(fields: \[pageId\], references: \[id\], onDelete: Cascade\)/,
+    );
+    expect(tarefa).toMatch(
+      /assignee\s+User\?\s+@relation\("TaskAssignee", fields: \[assigneeId\], references: \[id\], onDelete: SetNull\)/,
+    );
+    expect(tarefa).toMatch(
+      /createdBy\s+User\?\s+@relation\("TaskCreatedBy", fields: \[createdById\], references: \[id\], onDelete: SetNull\)/,
+    );
+    expect(tarefa).toMatch(
+      /tenantLead\s+TenantLead\?\s+@relation\(fields: \[tenantLeadId\], references: \[id\], onDelete: SetNull\)/,
+    );
+
+    expect(blocoDoSchema('TaskPage')).toMatch(
+      /createdBy\s+User\?\s+@relation\("TaskPageCreatedBy", fields: \[createdById\], references: \[id\], onDelete: SetNull\)/,
+    );
+    expect(blocoDoSchema('TaskAccess')).toMatch(
+      /grantedBy\s+User\?\s+@relation\("TaskAccessGrantedBy", fields: \[grantedById\], references: \[id\], onDelete: SetNull\)/,
+    );
+    expect(blocoDoSchema('TaskComment')).toMatch(
+      /user\s+User\?\s+@relation\(fields: \[userId\], references: \[id\], onDelete: SetNull\)/,
+    );
+
+    for (const modelo of ['TaskPageMember', 'TaskColumn', 'TaskLabel']) {
+      expect(blocoDoSchema(modelo)).toMatch(
+        /page\s+TaskPage\s+@relation\(fields: \[pageId\], references: \[id\], onDelete: Cascade\)/,
+      );
+    }
+    for (const modelo of [
+      'TaskParticipant',
+      'TaskSubtask',
+      'TaskComment',
+      'TaskView',
+      'TaskReminder',
+      'TaskLabelLink',
+    ]) {
+      expect(blocoDoSchema(modelo)).toMatch(
+        /task\s+Task\s+@relation\(fields: \[taskId\], references: \[id\], onDelete: Cascade\)/,
+      );
+    }
   });
 });

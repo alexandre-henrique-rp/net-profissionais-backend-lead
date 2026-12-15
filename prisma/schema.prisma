@@ -134,6 +134,11 @@ model Tenant {
 
   pushSubscriptions PushSubscription[]
   pushDeliveries    PushDelivery[]
+
+  taskAccesses  TaskAccess[]
+  taskPages     TaskPage[]
+  tasks         Task[]
+  taskReminders TaskReminder[]
 }
 
 model User {
@@ -168,6 +173,17 @@ model User {
 
   pushSubscriptions PushSubscription[]
   pushDeliveries    PushDelivery[]
+
+  taskAccesses        TaskAccess[]      @relation("TaskAccessUser")
+  taskAccessGranted   TaskAccess[]      @relation("TaskAccessGrantedBy")
+  taskPagesCreated    TaskPage[]        @relation("TaskPageCreatedBy")
+  taskPageMemberships TaskPageMember[]
+  tasksAssigned       Task[]            @relation("TaskAssignee")
+  tasksCreated        Task[]            @relation("TaskCreatedBy")
+  taskParticipations  TaskParticipant[]
+  taskComments        TaskComment[]
+  taskViews           TaskView[]
+  taskReminders       TaskReminder[]
 
   // `@@unique` já cria o índice de busca por (tenantId, email).
   @@unique([tenantId, email])
@@ -212,17 +228,17 @@ enum AgendaPriority {
 }
 
 model AgendaEvent {
-  id                 String    @id @default(uuid()) @db.Uuid
-  tenantId           String    @db.Uuid
+  id                 String         @id @default(uuid()) @db.Uuid
+  tenantId           String         @db.Uuid
   /// Dono do evento: quem criou e quem pode editar.
-  ownerUserId        String    @db.Uuid
+  ownerUserId        String         @db.Uuid
   /// Lead opcional ao qual o evento se refere.
-  tenantLeadId       String?   @db.Uuid
+  tenantLeadId       String?        @db.Uuid
   title              String
   description        String?
   location           String?
   /// Link HTTP/HTTPS opcional da videoconferência.
-  videoUrl           String?   @db.VarChar(500)
+  videoUrl           String?        @db.VarChar(500)
   priority           AgendaPriority @default(NORMAL)
   startsAt           DateTime
   endsAt             DateTime
@@ -232,8 +248,8 @@ model AgendaEvent {
   reminded5StartsAt  DateTime?
   /// Quando o dono (ou um Admin) marcou o evento como concluído; nulo = não concluído.
   completedAt        DateTime?
-  createdAt          DateTime  @default(now())
-  updatedAt          DateTime  @updatedAt
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
 
   tenant       Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   owner        User                     @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
@@ -428,6 +444,7 @@ model TenantLead {
   timelineNotes LeadTimelineNote[]
   agendaEvents  AgendaEvent[]
   leadTasks     LeadTask[]
+  tasks         Task[]
 
   @@unique([tenantId, leadId])
   @@index([tenantId, status])
@@ -519,8 +536,8 @@ model PushSubscription {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  tenant     Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  user       User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant     Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
   deliveries PushDelivery[]
 
   @@index([tenantId, userId])
@@ -554,4 +571,247 @@ model PushDelivery {
 
   @@index([tenantId, userId, createdAt])
   @@index([subscriptionId, createdAt])
+}
+
+/// Prioridade da tarefa no módulo Tarefas (Módulo 08).
+enum TaskPriority {
+  BAIXA
+  NORMAL
+  ALTA
+  URGENTE
+}
+
+/// Acesso ao módulo Tarefas.
+///
+/// É o que libera o menu "Tarefa" na barra lateral: quem não tem linha aqui
+/// não vê o módulo. **Não** dá acesso a página nenhuma — isso é `TaskPageMember`.
+model TaskAccess {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @db.Uuid
+  userId      String   @db.Uuid
+  /// Admin que concedeu o acesso. Anulável: a exclusão de um colaborador não
+  /// pode apagar o acesso que ele concedeu a outra pessoa.
+  grantedById String?  @db.Uuid
+  createdAt   DateTime @default(now())
+
+  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user      User   @relation("TaskAccessUser", fields: [userId], references: [id], onDelete: Cascade)
+  grantedBy User?  @relation("TaskAccessGrantedBy", fields: [grantedById], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, userId])
+  @@index([userId])
+}
+
+/// Página de tarefas: o quadro que o Admin cria e do qual escolhe os membros.
+model TaskPage {
+  id          String    @id @default(uuid()) @db.Uuid
+  tenantId    String    @db.Uuid
+  name        String
+  description String?
+  /// Quem criou a página. Anulável: a página sobrevive à exclusão do autor.
+  createdById String?   @db.Uuid
+  position    Int       @default(0)
+  archivedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdBy User?            @relation("TaskPageCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  members   TaskPageMember[]
+  columns   TaskColumn[]
+  tasks     Task[]
+  labels    TaskLabel[]
+
+  @@index([tenantId, position])
+}
+
+/// Membro de uma página de tarefas: só quem está aqui (ou um Admin) abre o quadro.
+model TaskPageMember {
+  id        String   @id @default(uuid()) @db.Uuid
+  pageId    String   @db.Uuid
+  userId    String   @db.Uuid
+  createdAt DateTime @default(now())
+
+  page TaskPage @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  user User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([pageId, userId])
+  @@index([userId])
+}
+
+/// Coluna (lista de tarefas) de uma página. Todos os membros podem criar,
+/// renomear, reordenar e excluir.
+model TaskColumn {
+  id        String   @id @default(uuid()) @db.Uuid
+  pageId    String   @db.Uuid
+  name      String
+  position  Int      @default(0)
+  colorHex  String?  @db.VarChar(7)
+  /// Coluna de "concluído": é o que faz a tarefa contar como feita na página.
+  isDone    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  page  TaskPage @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  tasks Task[]
+
+  @@index([pageId, position])
+}
+
+/// Tarefa de uma página: o card do quadro.
+model Task {
+  id           String       @id @default(uuid()) @db.Uuid
+  tenantId     String       @db.Uuid
+  pageId       String       @db.Uuid
+  columnId     String       @db.Uuid
+  title        String
+  description  String?
+  position     Int          @default(0)
+  priority     TaskPriority @default(NORMAL)
+  dueAt        DateTime?
+  /// Responsável único. Os demais envolvidos vão em `TaskParticipant`.
+  assigneeId   String?      @db.Uuid
+  /// Quem criou a tarefa. Anulável: a tarefa sobrevive à exclusão do autor.
+  createdById  String?      @db.Uuid
+  /// Lead opcional ao qual a tarefa se refere.
+  tenantLeadId String?      @db.Uuid
+  completedAt  DateTime?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  tenant       Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  page         TaskPage          @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  /// `Restrict`: o banco recusa excluir coluna com tarefa — a API bloqueia
+  /// antes com `COLUMN_NOT_EMPTY` e oferece mover as tarefas para outra coluna.
+  column       TaskColumn        @relation(fields: [columnId], references: [id], onDelete: Restrict)
+  assignee     User?             @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  createdBy    User?             @relation("TaskCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  tenantLead   TenantLead?       @relation(fields: [tenantLeadId], references: [id], onDelete: SetNull)
+  participants TaskParticipant[]
+  subtasks     TaskSubtask[]
+  comments     TaskComment[]
+  views        TaskView[]
+  reminders    TaskReminder[]
+  labels       TaskLabelLink[]
+
+  @@index([tenantId, pageId, columnId, position])
+  @@index([tenantId, assigneeId, dueAt])
+  @@index([tenantId, dueAt])
+  @@index([columnId])
+  @@index([assigneeId])
+  @@index([createdById])
+  @@index([tenantLeadId])
+}
+
+/// Pessoa envolvida na tarefa além do responsável.
+model TaskParticipant {
+  id        String   @id @default(uuid()) @db.Uuid
+  taskId    String   @db.Uuid
+  userId    String   @db.Uuid
+  createdAt DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, userId])
+  @@index([userId])
+}
+
+/// Subtarefa: o checklist reordenável que alimenta a barra de progresso do card.
+model TaskSubtask {
+  id        String   @id @default(uuid()) @db.Uuid
+  taskId    String   @db.Uuid
+  title     String   @db.VarChar(200)
+  completed Boolean  @default(false)
+  position  Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, position, createdAt])
+}
+
+/// Comentário de uma tarefa. Escrevem quem está vinculado a ela (responsável,
+/// participantes, quem criou) e o Admin; os demais membros da página leem.
+model TaskComment {
+  id         String   @id @default(uuid()) @db.Uuid
+  taskId     String   @db.Uuid
+  userId     String?  @db.Uuid
+  /// Nome do autor no momento da escrita — sobrevive à exclusão do usuário.
+  authorName String
+  content    String   @db.VarChar(1000)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  task Task  @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([taskId, createdAt])
+}
+
+/// Visualização de uma tarefa: quem abriu e quando.
+///
+/// Um registro por (tarefa, pessoa): guarda a primeira e a última vez, sem
+/// histórico — é o que o drawer mostra em "Visto por".
+model TaskView {
+  id            String   @id @default(uuid()) @db.Uuid
+  taskId        String   @db.Uuid
+  userId        String   @db.Uuid
+  firstViewedAt DateTime @default(now())
+  lastViewedAt  DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, userId])
+  @@index([userId])
+}
+
+/// Lembrete que uma pessoa definiu para uma tarefa. Sem linha aqui, a tarefa
+/// não notifica ninguém — notificação só quando alguém pede.
+model TaskReminder {
+  id        String    @id @default(uuid()) @db.Uuid
+  tenantId  String    @db.Uuid
+  taskId    String    @db.Uuid
+  userId    String    @db.Uuid
+  remindAt  DateTime
+  /// Instante em que o lembrete já disparou (dedup).
+  sentAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  task   Task   @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([remindAt, sentAt])
+  @@index([tenantId, userId])
+  @@index([taskId])
+}
+
+/// Etiqueta (marcador) da página: nome único dentro da página e cor fixa.
+model TaskLabel {
+  id        String   @id @default(uuid()) @db.Uuid
+  pageId    String   @db.Uuid
+  name      String
+  colorHex  String   @db.VarChar(7)
+  createdAt DateTime @default(now())
+
+  page  TaskPage        @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  tasks TaskLabelLink[]
+
+  @@unique([pageId, name])
+}
+
+/// Vínculo entre tarefa e etiqueta.
+model TaskLabelLink {
+  id      String @id @default(uuid()) @db.Uuid
+  taskId  String @db.Uuid
+  labelId String @db.Uuid
+
+  task  Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  label TaskLabel @relation(fields: [labelId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, labelId])
+  @@index([labelId])
 }
