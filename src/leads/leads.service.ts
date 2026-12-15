@@ -382,14 +382,14 @@ export class LeadsService {
   }
 
   /** `GET /leads/pool` — listagem paginada dos leads livres para captação. */
-  async findPool(query: PoolQueryDto, tenantId: string): Promise<PoolResponse> {
+  async findPool(query: PoolQueryDto, user: AuthUser): Promise<PoolResponse> {
     const { page, limit } = resolvePagination(query.page, query.limit);
-    const where = buildPoolWhere(query, tenantId);
+    const where = buildPoolWhere(query, user);
 
     const [rows, total] = await this.prisma.$transaction([
       this.prisma.tenantLead.findMany({
         where,
-        include: tenantLeadInclude(tenantId),
+        include: tenantLeadInclude(user.tenantId),
         orderBy: POOL_ORDER_BY,
         skip: (page - 1) * limit,
         take: limit,

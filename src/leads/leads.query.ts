@@ -1,3 +1,5 @@
+import type { AuthUser } from '../common/auth/auth.types.js';
+import { escapeLikeTerm } from '../common/text/ilike.js';
 import {
   CompanySize as CompanySizeEnum,
   TenantSector as SectorEnum,
@@ -24,10 +26,11 @@ const STATUS_FILTERS: Record<string, TenantLeadStatus[]> = {
   lost: ['LOST'],
 };
 
-/** Escapa os metacaracteres de regex do termo de busca (seção 2.1). */
-export function escapeSearchTerm(term: string): string {
-  return term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
+/**
+ * Status que só o responsável pode ler no Pool: o lead já tem dono, então
+ * devolvê-lo a qualquer pessoa seria entregar a carteira alheia.
+ */
+const STATUSES_DO_RESPONSAVEL: TenantLeadStatus[] = ['CLAIMED', 'LOST'];
 
 /** `all`, vazio ou ausente não filtram; o resto cai no enum do banco. */
 function resolveStatuses(status?: string): TenantLeadStatus[] {
@@ -96,9 +99,9 @@ function resolveTemperature(
 /**
  * Busca textual (`q`): razão social, nome fantasia, documentos e contatos.
  *
- * O termo é sanitizado para não levar regex para o banco e a versão só com
- * dígitos é usada em CNPJ/CPF/telefone, para que "33.456.789/0001-02" ache o
- * documento gravado sem máscara.
+ * O termo é escapado para os curingas do `ILIKE` não virarem "qualquer coisa"
+ * e a versão só com dígitos é usada em CNPJ/CPF/telefone, para que
+ * "33.456.789/0001-02" ache o documento gravado sem máscara.
  *
  * Os contatos só entram na busca com o `tenantId` da sessão: o `Lead` é global,
  * mas o nome/telefone/e-mail de um decisor é dado pessoal de quem o cadastrou.
@@ -115,7 +118,7 @@ function buildSearchConditions(
     return null;
   }
 
-  const escaped = escapeSearchTerm(raw);
+  const escaped = escapeLikeTerm(raw);
   const digits = raw.replace(/\D/g, '');
 
   const conditions: Prisma.LeadWhereInput[] = [
@@ -147,16 +150,24 @@ function buildSearchConditions(
 /**
  * Monta o `where` do `GET /leads/pool`.
  *
- * `tenantId` vem sempre da sessão (nunca da query) e os filtros de empresa
+ * O `tenantId` vem sempre da sessão (nunca da query) e os filtros de empresa
  * entram como `AND` dentro de `lead.is` — inclusive busca e temperatura, que
  * precisam de `OR` próprio sem conflitar entre si.
+ *
+ * Quem não é administrador só lê a própria carteira quando pede um status de
+ * lead já assumido (`claimed`/`lost`): o Pool é a vitrine do que está livre,
+ * não a lista da carteira da corporação.
  */
 export function buildPoolWhere(
   query: PoolQueryDto,
-  tenantId: string,
+  user: AuthUser,
 ): Prisma.TenantLeadWhereInput {
   const leadConditions: Prisma.LeadWhereInput[] = [];
   const customSector = query.custom_sector?.trim();
+  const statuses = resolveStatuses(query.status);
+  const escopaNoResponsavel =
+    user.operationalRole !== 'ADMIN' &&
+    statuses.some((status) => STATUSES_DO_RESPONSAVEL.includes(status));
 
   const uf = resolveUf(query.uf);
   if (uf) {
@@ -178,16 +189,22 @@ export function buildPoolWhere(
     leadConditions.push({ OR: temperature });
   }
 
-  const search = buildSearchConditions(query.q, tenantId);
+  const search = buildSearchConditions(query.q, user.tenantId);
   if (search) {
     leadConditions.push({ OR: search });
   }
 
   return {
-    tenantId,
-    status: { in: resolveStatuses(query.status) },
+    tenantId: user.tenantId,
+    status: { in: statuses },
+    ...(escopaNoResponsavel ? { assignedUserId: user.userId } : {}),
     ...(customSector && customSector.toLowerCase() !== 'all'
-      ? { customSector: { contains: customSector, mode: 'insensitive' } }
+      ? {
+          customSector: {
+            contains: escapeLikeTerm(customSector),
+            mode: 'insensitive',
+          },
+        }
       : {}),
     ...(leadConditions.length > 0
       ? { lead: { is: { AND: leadConditions } } }

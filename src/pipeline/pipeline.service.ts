@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { digitsOrNull } from '../common/text/digits.js';
+import { escapeLikeTerm } from '../common/text/ilike.js';
 import type { AuthUser } from '../common/auth/auth.types.js';
 import { BusinessException } from '../common/errors/business.exception.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -17,6 +18,15 @@ import { StagesService } from '../stages/stages.service.js';
 
 /** Janela de inatividade que acende o alerta do card (48 horas). */
 const STAGNANT_ALERT_MS = 48 * 60 * 60 * 1000;
+
+/**
+ * Teto de cards carregados no funil.
+ *
+ * Sem `take`, um funil grande carrega a corporação inteira numa requisição e
+ * derruba a tela. É teto de segurança: os KPIs (`totals`) refletem o que foi
+ * carregado, então o funil continua coerente com o que mostra.
+ */
+const PIPELINE_MAX_CARDS = 500;
 
 /** O card carrega só o necessário para desenhar a coluna do Kanban. */
 function pipelineInclude(tenantId: string) {
@@ -294,6 +304,7 @@ export class PipelineService {
         where,
         include: pipelineInclude(user.tenantId),
         orderBy: orderByFor(query.order_by),
+        take: PIPELINE_MAX_CARDS,
       }),
     ]);
 
@@ -661,8 +672,8 @@ export class PipelineService {
       },
     ];
 
-    if (user.operationalRole === 'VENDEDOR') {
-      // Vendedor só enxerga a própria carteira, mesmo pedindo `all`.
+    if (user.operationalRole !== 'ADMIN') {
+      // Vendedor e Captador só enxergam a própria carteira, mesmo pedindo `all`.
       conditions.push({ assignedUserId: user.userId });
     } else if (query.assigned_user_id === 'me') {
       conditions.push({ assignedUserId: user.userId });
@@ -686,10 +697,11 @@ export class PipelineService {
     const term = query.q?.trim();
 
     if (term) {
+      const escaped = escapeLikeTerm(term);
       const digits = term.replace(/\D/g, '');
       const leadConditions: Prisma.LeadWhereInput[] = [
-        { companyName: { contains: term, mode: 'insensitive' } },
-        { tradeName: { contains: term, mode: 'insensitive' } },
+        { companyName: { contains: escaped, mode: 'insensitive' } },
+        { tradeName: { contains: escaped, mode: 'insensitive' } },
       ];
 
       if (digits.length >= 3) {

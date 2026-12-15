@@ -266,6 +266,7 @@ model AgendaEvent {
   @@index([tenantId, startsAt])
   @@index([ownerUserId, startsAt])
   @@index([tenantLeadId])
+  @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, name: "AgendaEvent_title_trgm_idx")
 }
 
 /// Preferência de notificação de uma pessoa num evento da agenda.
@@ -432,6 +433,11 @@ model Lead {
   contacts     LeadContact[]
   specialDates LeadSpecialDate[]
   tenantLeads  TenantLead[]
+
+  // Busca geral (plano §6.4): `contains` não usa índice btree; com `pg_trgm`
+  // o Postgres passa a usar índice GIN para `ILIKE '%termo%'`.
+  @@index([companyName(ops: raw("gin_trgm_ops"))], type: Gin, name: "Lead_companyName_trgm_idx")
+  @@index([tradeName(ops: raw("gin_trgm_ops"))], type: Gin, name: "Lead_tradeName_trgm_idx")
 }
 
 /// Oportunidade comercial: o lead dentro de uma corporação, com etapa e valor.
@@ -497,6 +503,9 @@ model LeadContact {
 
   @@index([leadId])
   @@index([tenantId, leadId])
+  @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, name: "LeadContact_name_trgm_idx")
+  @@index([email(ops: raw("gin_trgm_ops"))], type: Gin, name: "LeadContact_email_trgm_idx")
+  @@index([phone(ops: raw("gin_trgm_ops"))], type: Gin, name: "LeadContact_phone_trgm_idx")
 }
 
 /// Data especial do cliente (aniversário). Escopada por tenant pelo mesmo motivo
@@ -724,6 +733,7 @@ model Task {
   @@index([assigneeId])
   @@index([createdById])
   @@index([tenantLeadId])
+  @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, name: "Task_title_trgm_idx")
 }
 
 /// Pessoa envolvida na tarefa além do responsável.

@@ -11,6 +11,7 @@ import { Prisma, type TenantLeadStatus } from '../generated/prisma/client.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
 import { CommercialTermsDto } from './dto/commercial-terms.dto.js';
 import { MoveStageDto } from './dto/move-stage.dto.js';
+import { PipelineQueryDto } from './dto/pipeline-query.dto.js';
 import {
   PipelineEventsService,
   type PipelineLeadMovedEvent,
@@ -43,6 +44,14 @@ const sellerUser: AuthUser = {
   sessionId: 'sess-2',
   role: 'USUARIO',
   operationalRole: 'VENDEDOR',
+};
+
+const captorUser: AuthUser = {
+  userId: OTHER_USER_ID,
+  tenantId: TENANT_ID,
+  sessionId: 'sess-3',
+  role: 'USUARIO',
+  operationalRole: 'CAPTADOR',
 };
 
 const STAGE_NEW = {
@@ -493,6 +502,47 @@ describe('PipelineService', () => {
 
       expect(where.AND).toContainEqual({ assignedUserId: USER_ID });
       expect(where.AND).not.toContainEqual({ assignedUserId: 'all' });
+    });
+
+    it('CAPTADOR é forçado ao próprio id mesmo pedindo all @spec:AC-416', async () => {
+      prisma.stage.findMany.mockResolvedValue([]);
+      prisma.tenantLead.findMany.mockResolvedValue([]);
+
+      await service.getPipeline(captorUser, { assigned_user_id: 'all' });
+
+      const where = prisma.tenantLead.findMany.mock.calls[0][0].where as {
+        AND: Record<string, unknown>[];
+      };
+
+      expect(where.AND).toContainEqual({ assignedUserId: OTHER_USER_ID });
+      expect(where.AND).not.toContainEqual({ assignedUserId: 'all' });
+    });
+
+    it('carrega o funil com teto de cards e recusa termo longo demais @spec:AC-417', async () => {
+      prisma.stage.findMany.mockResolvedValue([]);
+      prisma.tenantLead.findMany.mockResolvedValue([]);
+
+      await service.getPipeline(adminUser, { q: 'solar' });
+
+      expect(prisma.tenantLead.findMany.mock.calls[0][0].take).toBe(500);
+
+      await expectValidation400({ q: 'a'.repeat(121) }, PipelineQueryDto);
+    });
+
+    it('escapa os curingas do ILIKE na busca do funil @spec:AC-414', async () => {
+      prisma.stage.findMany.mockResolvedValue([]);
+      prisma.tenantLead.findMany.mockResolvedValue([]);
+
+      await service.getPipeline(adminUser, { q: '100%_solar' });
+
+      const where = prisma.tenantLead.findMany.mock.calls[0][0].where as {
+        AND: Array<{ lead?: { OR?: Array<Record<string, unknown>> } }>;
+      };
+      const busca = where.AND.find((condicao) => condicao.lead !== undefined);
+
+      expect(busca?.lead?.OR).toContainEqual({
+        companyName: { contains: '100\\%\\_solar', mode: 'insensitive' },
+      });
     });
 
     it('Admin pode filtrar pela carteira de outro vendedor', async () => {

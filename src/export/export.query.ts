@@ -1,4 +1,5 @@
 import type { AuthUser } from '../common/auth/auth.types.js';
+import { escapeLikeTerm } from '../common/text/ilike.js';
 import { periodDateFilter, resolvePeriod } from '../dashboard/period.js';
 import {
   CompanySize,
@@ -38,7 +39,9 @@ function buildLeadConditions(
   }
 
   if (query.company_size && query.company_size !== 'ALL') {
-    if (Object.values(CompanySize).includes(query.company_size as CompanySize)) {
+    if (
+      Object.values(CompanySize).includes(query.company_size as CompanySize)
+    ) {
       conditions.push({ companySize: query.company_size as CompanySize });
     }
   }
@@ -81,7 +84,10 @@ function resolveTemperature(value?: string): Prisma.LeadWhereInput[] | null {
       ];
     case 'cold':
     case 'frio':
-      return [{ temperature: LeadTemperature.FRIO }, { temperatureScore: { lt: 50 } }];
+      return [
+        { temperature: LeadTemperature.FRIO },
+        { temperatureScore: { lt: 50 } },
+      ];
     default:
       return null;
   }
@@ -105,21 +111,30 @@ function buildSearchConditions(
   }
 
   const digits = raw.replace(/\D/g, '');
+  // Os curingas do `ILIKE` precisam ser escapados: sem isso, um `%` digitado
+  // devolve a planilha inteira em vez do lead procurado.
+  const escaped = escapeLikeTerm(raw);
   // Contatos e datas são dado pessoal escopado por corporação: a busca só
   // enxerga as linhas do tenant da sessão, nunca as de outro tenant que
   // compartilhe a mesma identidade global de `Lead`.
   const tenantContacts = { tenantId };
   const conditions: Prisma.LeadWhereInput[] = [
-    { companyName: { contains: raw, mode: 'insensitive' } },
-    { tradeName: { contains: raw, mode: 'insensitive' } },
+    { companyName: { contains: escaped, mode: 'insensitive' } },
+    { tradeName: { contains: escaped, mode: 'insensitive' } },
     {
       contacts: {
-        some: { ...tenantContacts, name: { contains: raw, mode: 'insensitive' } },
+        some: {
+          ...tenantContacts,
+          name: { contains: escaped, mode: 'insensitive' },
+        },
       },
     },
     {
       contacts: {
-        some: { ...tenantContacts, email: { contains: raw, mode: 'insensitive' } },
+        some: {
+          ...tenantContacts,
+          email: { contains: escaped, mode: 'insensitive' },
+        },
       },
     },
   ];
@@ -128,7 +143,9 @@ function buildSearchConditions(
     conditions.push(
       { cnpj: { contains: digits } },
       { cpf: { contains: digits } },
-      { contacts: { some: { ...tenantContacts, phone: { contains: digits } } } },
+      {
+        contacts: { some: { ...tenantContacts, phone: { contains: digits } } },
+      },
     );
   }
 
@@ -164,7 +181,9 @@ export function buildExportWhere(
   query: ExportQueryDto,
   now: Date = new Date(),
 ): Prisma.TenantLeadWhereInput {
-  const conditions: Prisma.TenantLeadWhereInput[] = [{ tenantId: user.tenantId }];
+  const conditions: Prisma.TenantLeadWhereInput[] = [
+    { tenantId: user.tenantId },
+  ];
 
   const assignedUserId = resolveAssignedUser(user, query.assigned_user_id);
 
@@ -188,7 +207,9 @@ export function buildExportWhere(
   // O mesmo resolvedor do dashboard: `custom` sem as datas (ou invertido)
   // devolve `400 VALIDATION_ERROR`.
   conditions.push(
-    periodDateFilter(resolvePeriod(query.period, query.start_date, query.end_date, now)),
+    periodDateFilter(
+      resolvePeriod(query.period, query.start_date, query.end_date, now),
+    ),
   );
 
   const leadConditions = buildLeadConditions(query, user.tenantId);

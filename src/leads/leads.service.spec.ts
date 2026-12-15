@@ -561,7 +561,7 @@ describe('LeadsService', () => {
       ]);
       prisma.tenantLead.count.mockResolvedValue(21);
 
-      const page = await service.findPool({ page: 2, limit: 10 }, TENANT_ID);
+      const page = await service.findPool({ page: 2, limit: 10 }, adminUser);
 
       expect(prisma.tenantLead.findMany.mock.calls[0][0]).toMatchObject({
         skip: 10,
@@ -585,7 +585,7 @@ describe('LeadsService', () => {
       prisma.tenantLead.findMany.mockResolvedValue([]);
       prisma.tenantLead.count.mockResolvedValue(0);
 
-      await service.findPool({}, TENANT_ID);
+      await service.findPool({}, adminUser);
 
       const args = prisma.tenantLead.findMany.mock.calls[0][0] as {
         include: { lead: { include: { contacts: { where: unknown } } } };
@@ -598,7 +598,7 @@ describe('LeadsService', () => {
 
     it('recusa limit acima de 100 com 400 INVALID_PAGINATION', async () => {
       await expectBusinessError(
-        service.findPool({ limit: 101 }, TENANT_ID),
+        service.findPool({ limit: 101 }, adminUser),
         400,
         'INVALID_PAGINATION',
       );

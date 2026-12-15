@@ -87,9 +87,9 @@ export class LeadsController {
   @ApiResponse({ status: 401, description: 'Sessão ausente ou expirada.' })
   async findPool(
     @Query() query: PoolQueryDto,
-    @CurrentTenant() tenantId: string,
+    @CurrentUser() user: AuthUser,
   ): Promise<PoolResponse> {
-    return this.leads.findPool(query, tenantId);
+    return this.leads.findPool(query, user);
   }
 
   @Post('pool/:id/claim')

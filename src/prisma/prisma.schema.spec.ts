@@ -369,4 +369,31 @@ describe('schema Prisma do MVP', () => {
       /ADD COLUMN\s+"notifyClient" BOOLEAN NOT NULL DEFAULT true/,
     );
   });
+
+  it('cria pg_trgm e os índices GIN das colunas buscadas @spec:AC-419', () => {
+    expect(migrations).toMatch(/CREATE EXTENSION IF NOT EXISTS pg_trgm/);
+
+    const indices = [
+      ['Lead', 'companyName'],
+      ['Lead', 'tradeName'],
+      ['LeadContact', 'name'],
+      ['LeadContact', 'email'],
+      ['LeadContact', 'phone'],
+      ['AgendaEvent', 'title'],
+      ['Task', 'title'],
+    ] as const;
+
+    for (const [modelo, coluna] of indices) {
+      const nome = `${modelo}_${coluna}_trgm_idx`;
+
+      expect(blocoDoSchema(modelo)).toMatch(
+        new RegExp(
+          `@@index\\(\\[${coluna}\\(ops: raw\\("gin_trgm_ops"\\)\\)\\], type: Gin, name: "${nome}"\\)`,
+        ),
+      );
+      expect(migrations).toContain(
+        `CREATE INDEX "${nome}" ON "${modelo}" USING GIN ("${coluna}" gin_trgm_ops);`,
+      );
+    }
+  });
 });

@@ -1,13 +1,31 @@
+import type { AuthUser } from '../common/auth/auth.types.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import type { PoolQueryDto } from './dto/pool-query.dto.js';
 import {
   buildPoolWhere,
   CLAIMABLE_STATUSES,
-  escapeSearchTerm,
   POOL_ORDER_BY,
 } from './leads.query.js';
 
 const TENANT_ID = '11111111-1111-4111-8111-111111111111';
+const USER_ID = '22222222-2222-4222-8222-222222222222';
+const SELLER_ID = '77777777-7777-4777-8777-777777777777';
+
+const adminUser: AuthUser = {
+  userId: USER_ID,
+  tenantId: TENANT_ID,
+  sessionId: 'sess-admin',
+  role: 'ADMIN',
+  operationalRole: 'ADMIN',
+};
+
+const sellerUser: AuthUser = {
+  userId: SELLER_ID,
+  tenantId: TENANT_ID,
+  sessionId: 'sess-vendedor',
+  role: 'USUARIO',
+  operationalRole: 'VENDEDOR',
+};
 
 /** Condições aplicadas dentro de `lead.is.AND`. */
 function leadConditions(
@@ -30,8 +48,11 @@ function orConditions(
   return (or?.OR as Prisma.LeadWhereInput[]) ?? [];
 }
 
-function where(query: PoolQueryDto): Prisma.TenantLeadWhereInput {
-  return buildPoolWhere(query, TENANT_ID);
+function where(
+  query: PoolQueryDto,
+  user: AuthUser = adminUser,
+): Prisma.TenantLeadWhereInput {
+  return buildPoolWhere(query, user);
 }
 
 describe('buildPoolWhere', () => {
@@ -112,6 +133,36 @@ describe('buildPoolWhere', () => {
     });
   });
 
+  describe('escopo por papel', () => {
+    it('claimed e lost só devolvem a própria carteira de quem não é administrador @spec:AC-415', () => {
+      expect(where({ status: 'claimed' }, sellerUser).assignedUserId).toBe(
+        SELLER_ID,
+      );
+      expect(where({ status: 'lost' }, sellerUser).assignedUserId).toBe(
+        SELLER_ID,
+      );
+    });
+
+    it('lead livre para captação continua visível a todos @spec:AC-415', () => {
+      expect(where({ status: 'available' }, sellerUser)).not.toHaveProperty(
+        'assignedUserId',
+      );
+      expect(where({ status: 'unassigned' }, sellerUser)).not.toHaveProperty(
+        'assignedUserId',
+      );
+      expect(where({}, sellerUser)).not.toHaveProperty('assignedUserId');
+    });
+
+    it('administrador vê a carteira da corporação inteira @spec:AC-415', () => {
+      expect(where({ status: 'claimed' }, adminUser)).not.toHaveProperty(
+        'assignedUserId',
+      );
+      expect(where({ status: 'lost' }, adminUser)).not.toHaveProperty(
+        'assignedUserId',
+      );
+    });
+  });
+
   describe('temperatura comercial', () => {
     it('hot busca score >= 80 ou rótulo QUENTE @spec:AC-074', () => {
       expect(orConditions(where({ temperature: 'hot' }))).toEqual([
@@ -141,26 +192,28 @@ describe('buildPoolWhere', () => {
   });
 
   describe('busca textual (q)', () => {
-    it('escapa os metacaracteres de regex do termo', () => {
-      expect(escapeSearchTerm('solar.*')).toBe('solar\\.\\*');
-      expect(escapeSearchTerm('a+b(c)')).toBe('a\\+b\\(c\\)');
-      expect(escapeSearchTerm('[teste]')).toBe('\\[teste\\]');
+    it('escapa os curingas do ILIKE para o termo ser literal @spec:AC-414', () => {
+      const conditions = orConditions(where({ q: '100%_solar' }));
+
+      expect(conditions).toContainEqual({
+        companyName: { contains: '100\\%\\_solar', mode: 'insensitive' },
+      });
     });
 
     it('busca por empresa e por contatos do tenant, nunca por contato de outro @spec:AC-075', () => {
-      const conditions = orConditions(where({ q: 'solar.*' }));
+      const conditions = orConditions(where({ q: 'solar' }));
 
       expect(conditions).toContainEqual({
-        companyName: { contains: 'solar\\.\\*', mode: 'insensitive' },
+        companyName: { contains: 'solar', mode: 'insensitive' },
       });
       expect(conditions).toContainEqual({
-        tradeName: { contains: 'solar\\.\\*', mode: 'insensitive' },
+        tradeName: { contains: 'solar', mode: 'insensitive' },
       });
       expect(conditions).toContainEqual({
         contacts: {
           some: {
             tenantId: TENANT_ID,
-            name: { contains: 'solar\\.\\*', mode: 'insensitive' },
+            name: { contains: 'solar', mode: 'insensitive' },
           },
         },
       });
@@ -168,7 +221,7 @@ describe('buildPoolWhere', () => {
         contacts: {
           some: {
             tenantId: TENANT_ID,
-            email: { contains: 'solar\\.\\*', mode: 'insensitive' },
+            email: { contains: 'solar', mode: 'insensitive' },
           },
         },
       });
@@ -223,7 +276,7 @@ describe('buildPoolWhere', () => {
   });
 
   it('não deixa page/limit entrarem no where — a paginação é aplicada pelo serviço', () => {
-    const paginated = buildPoolWhere({ page: 3, limit: 50 }, TENANT_ID);
+    const paginated = buildPoolWhere({ page: 3, limit: 50 }, adminUser);
 
     expect(paginated).toEqual(where({}));
     expect(paginated).not.toHaveProperty('skip');

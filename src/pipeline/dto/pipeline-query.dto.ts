@@ -7,6 +7,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  MaxLength,
   Min,
   ValidateIf,
 } from 'class-validator';
@@ -54,14 +55,16 @@ export class PipelineQueryDto {
   stage?: string;
 
   @ApiPropertyOptional({
-    description: '`me`, `all` ou o UUID do vendedor. Vendedor sempre vê só os seus.',
+    description:
+      '`me`, `all` ou o UUID do vendedor. Vendedor sempre vê só os seus.',
     example: 'me',
   })
   @IsOptional()
-  @ValidateIf((query: PipelineQueryDto) =>
-    !ASSIGNED_USER_SPECIAL_VALUES.includes(
-      query.assigned_user_id as (typeof ASSIGNED_USER_SPECIAL_VALUES)[number],
-    ),
+  @ValidateIf(
+    (query: PipelineQueryDto) =>
+      !ASSIGNED_USER_SPECIAL_VALUES.includes(
+        query.assigned_user_id as (typeof ASSIGNED_USER_SPECIAL_VALUES)[number],
+      ),
   )
   @IsUUID()
   assigned_user_id?: string;
@@ -81,7 +84,8 @@ export class PipelineQueryDto {
   ticket_max?: number;
 
   @ApiPropertyOptional({
-    description: 'Quando `true`, devolve apenas cards com alerta de inatividade (> 48h).',
+    description:
+      'Quando `true`, devolve apenas cards com alerta de inatividade (> 48h).',
     example: true,
   })
   @IsOptional()
@@ -95,6 +99,7 @@ export class PipelineQueryDto {
   })
   @IsOptional()
   @IsString()
+  @MaxLength(120)
   q?: string;
 
   @ApiPropertyOptional({

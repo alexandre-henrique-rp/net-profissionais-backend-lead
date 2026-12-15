@@ -3,6 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import type { Prisma, User } from '../generated/prisma/client.js';
 import type { AuthUser } from '../common/auth/auth.types.js';
 import { SessionService } from '../common/auth/session.service.js';
+import { escapeLikeTerm } from '../common/text/ilike.js';
 import { BusinessException } from '../common/errors/business.exception.js';
 import {
   buildPageMeta,
@@ -88,16 +89,6 @@ export interface BlockResult {
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/**
- * Escapa os curingas do `LIKE`/`ILIKE`.
- *
- * Prisma passa a busca como parâmetro do `ILIKE`: sem escapar, um `%` digitado
- * pelo usuário vira "qualquer coisa" e a consulta deixa de filtrar.
- */
-function sanitizeSearchTerm(term: string): string {
-  return term.replace(/[\\%_]/g, (match) => `\\${match}`);
-}
-
 /** A pessoa é administradora em qualquer um dos dois eixos do RBAC. */
 function isAdmin(user: { role: string; operationalRole: string }): boolean {
   return user.role === 'ADMIN' || user.operationalRole === 'ADMIN';
@@ -140,7 +131,7 @@ export class UsersService {
     const term = query.q?.trim();
 
     if (term) {
-      const search = sanitizeSearchTerm(term);
+      const search = escapeLikeTerm(term);
       where.OR = [
         { name: { contains: search, mode: 'insensitive' } },
         { email: { contains: search, mode: 'insensitive' } },
