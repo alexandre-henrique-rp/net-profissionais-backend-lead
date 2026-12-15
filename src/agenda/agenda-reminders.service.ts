@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { MailService } from '../mail/mail.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
   NOTIFICATION_TYPES,
@@ -27,12 +28,21 @@ export interface ReminderScanResult {
  * 1. **Reunião em 30 e 5 minutos** — a notificação vai para cada
  *    **participante** do evento: quem não participa não recebe o lembrete.
  *    Eventos antigos sem relação continuam avisando o dono (AC-270/AC-299).
+ *    Quem desligou a notificação do evento não recebe nem o aviso no app nem
+ *    o e-mail (AC-396); os demais recebem os dois. O cliente do lead recebe
+ *    e-mail quando o dono deixou `notifyClient` ligado e o contato principal
+ *    tem e-mail (AC-397).
  * 2. **Tarefa de lead vencida** — a notificação vai para quem criou a tarefa,
  *    porque o alerta de lead é privado (AC-271).
  *
  * A dedup do lembrete de reunião é por **(evento, horário)**: o evento guarda
  * o início para o qual o lembrete já disparou. Se a reunião for adiada, o
- * horário muda e o lembrete dispara de novo (Q-040).
+ * horário muda e o lembrete dispara de novo (Q-040). O mute é um filtro na
+ * hora de enviar: a dedup é gravada mesmo quando ninguém recebe, então
+ * religar depois do disparo não reenvia (ASM-123).
+ *
+ * Falha de SMTP é isolada por destinatário: o aviso no app já foi criado e a
+ * varredura continua (AC-398).
  *
  * A lógica vive aqui — e não no processor da fila — para poder ser testada
  * sem Redis.
@@ -44,6 +54,7 @@ export class AgendaRemindersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
+    private readonly mail: MailService,
   ) {}
 
   /**
@@ -67,10 +78,12 @@ export class AgendaRemindersService {
   }
 
   /**
-   * Lembrete de reunião: dispara uma vez para cada participante.
+   * Lembrete de reunião: dispara uma vez para cada pessoa que ficou ligada.
    *
    * A janela é `(agora, agora + minutos]` — quem roda atrasado ainda avisa,
-   * e a dedup garante que não repita.
+   * e a dedup garante que não repita. Quem desligou a notificação do evento
+   * fica de fora; o cliente do lead entra só quando o dono deixou a flag
+   * ligada e o contato principal tem e-mail.
    */
   private async dispararLembretesDeReuniao(
     agora: Date,
@@ -85,12 +98,30 @@ export class AgendaRemindersService {
       select: {
         id: true,
         tenantId: true,
-        ownerUserId: true,
         title: true,
+        location: true,
         startsAt: true,
+        notifyClient: true,
         reminded30StartsAt: true,
         reminded5StartsAt: true,
-        participants: { select: { userId: true } },
+        owner: { select: { id: true, name: true, email: true } },
+        participants: {
+          select: { user: { select: { id: true, name: true, email: true } } },
+        },
+        notificationSettings: { select: { userId: true, enabled: true } },
+        tenantLead: {
+          select: {
+            lead: {
+              select: {
+                contacts: {
+                  where: { isPrimary: true, email: { not: null } },
+                  select: { name: true, email: true },
+                  take: 1,
+                },
+              },
+            },
+          },
+        },
       },
     });
 
@@ -108,12 +139,31 @@ export class AgendaRemindersService {
         continue;
       }
 
-      const destinatarios = new Set([
-        evento.ownerUserId,
-        ...evento.participants.map((participante) => participante.userId),
-      ]);
+      const desligados = new Set(
+        evento.notificationSettings
+          .filter((preferencia) => !preferencia.enabled)
+          .map((preferencia) => preferencia.userId),
+      );
 
-      for (const userId of destinatarios) {
+      // Dono e participantes, sem repetir quem aparece duas vezes.
+      const pessoas = new Map<string, { name: string; email: string }>();
+      pessoas.set(evento.owner.id, {
+        name: evento.owner.name,
+        email: evento.owner.email,
+      });
+
+      for (const participante of evento.participants) {
+        pessoas.set(participante.user.id, {
+          name: participante.user.name,
+          email: participante.user.email,
+        });
+      }
+
+      const destinatarios = [...pessoas].filter(
+        ([userId]) => !desligados.has(userId),
+      );
+
+      for (const [userId, pessoa] of destinatarios) {
         await this.notifications.create({
           tenantId: evento.tenantId,
           userId,
@@ -122,6 +172,37 @@ export class AgendaRemindersService {
           body: `${evento.title} · ${formatarHora(evento.startsAt)}`,
           link: '/agenda',
         });
+
+        await this.enviarEmail(() =>
+          this.mail.sendAgendaReminder({
+            to: pessoa.email,
+            name: pessoa.name,
+            eventTitle: evento.title,
+            startsAt: evento.startsAt,
+            minutes: minutos,
+            location: evento.location,
+            link: '/agenda',
+          }),
+        );
+      }
+
+      // O cliente do lead recebe o mesmo aviso, sem link interno.
+      const contato = evento.tenantLead?.lead.contacts[0] ?? null;
+      const emailCliente = contato?.email ?? null;
+      const nomeCliente = contato?.name ?? '';
+
+      if (evento.notifyClient && emailCliente) {
+        await this.enviarEmail(() =>
+          this.mail.sendAgendaReminder({
+            to: emailCliente,
+            name: nomeCliente,
+            eventTitle: evento.title,
+            startsAt: evento.startsAt,
+            minutes: minutos,
+            location: evento.location,
+            link: null,
+          }),
+        );
       }
 
       await this.prisma.agendaEvent.update({
@@ -132,10 +213,27 @@ export class AgendaRemindersService {
             : { reminded5StartsAt: evento.startsAt },
       });
 
-      disparados += destinatarios.size;
+      // A contagem é de pessoas avisadas no app — o e-mail do cliente não entra.
+      disparados += destinatarios.length;
     }
 
     return disparados;
+  }
+
+  /**
+   * Envia o e-mail sem derrubar o lembrete: SMTP fora do ar vira aviso no
+   * log e o aviso no app (já criado) continua valendo.
+   */
+  private async enviarEmail(enviar: () => Promise<void>): Promise<void> {
+    try {
+      await enviar();
+    } catch (error) {
+      this.logger.warn(
+        `Falha ao enviar o e-mail do lembrete: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   }
 
   /**

@@ -49,7 +49,11 @@ export class MailService {
   }
 
   /** Link de redefinição de senha (Tela `01-C-D` / `04-C-D`). */
-  async sendPasswordReset(to: string, name: string, token: string): Promise<void> {
+  async sendPasswordReset(
+    to: string,
+    name: string,
+    token: string,
+  ): Promise<void> {
     const link = `${this.frontendBaseUrl}${PATHS.resetPassword}?token=${encodeURIComponent(token)}`;
 
     await this.send({
@@ -126,6 +130,57 @@ export class MailService {
     });
   }
 
+  /**
+   * Lembrete de reunião da agenda (30 e 5 minutos antes).
+   *
+   * `link` é um caminho interno (`/agenda`) e vira URL absoluta; o cliente do
+   * lead recebe o mesmo aviso **sem** link, porque não tem sessão no sistema.
+   */
+  async sendAgendaReminder(params: {
+    to: string;
+    name: string;
+    eventTitle: string;
+    startsAt: Date;
+    minutes: number;
+    location?: string | null;
+    link?: string | null;
+  }): Promise<void> {
+    const quando = formatarInstante(params.startsAt);
+    const link = params.link ? `${this.frontendBaseUrl}${params.link}` : null;
+    const local = params.location
+      ? ` Local: ${escapeHtml(params.location)}.`
+      : '';
+
+    const linhas = [
+      `Olá, ${params.name}.`,
+      '',
+      `A reunião "${params.eventTitle}" começa em ${params.minutes} minutos (${quando}).`,
+    ];
+
+    if (params.location) {
+      linhas.push(`Local: ${params.location}.`);
+    }
+
+    if (link) {
+      linhas.push('', `Abra a agenda: ${link}`);
+    }
+
+    linhas.push('', 'Este é um aviso automático do NetProfissionais.');
+
+    await this.send({
+      to: params.to,
+      subject: `Lembrete: ${params.eventTitle} em ${params.minutes} minutos`,
+      text: linhas.join('\n'),
+      html: this.layout(
+        `Olá, ${escapeHtml(params.name)}.`,
+        `A reunião "${escapeHtml(params.eventTitle)}" começa em ${params.minutes} minutos (${quando}).${local}`,
+        link,
+        link ? 'Abrir a agenda' : null,
+        'Este é um aviso automático do NetProfissionais.',
+      ),
+    });
+  }
+
   /** Envia ou apenas registra, conforme o modo do serviço. */
   private async send(message: {
     to: string;
@@ -155,20 +210,44 @@ export class MailService {
   private layout(
     greeting: string,
     intro: string,
-    link: string,
-    buttonLabel: string,
+    link: string | null,
+    buttonLabel: string | null,
     footer: string,
   ): string {
-    const box = 'font-family:Arial,Helvetica,sans-serif;color:#1f2333;line-height:1.5';
+    const box =
+      'font-family:Arial,Helvetica,sans-serif;color:#1f2333;line-height:1.5';
+    const botao =
+      link && buttonLabel
+        ? `<p><a href="${link}" style="display:inline-block;background:#d60037;color:#fff;padding:12px 20px;border-radius:6px;text-decoration:none">${buttonLabel}</a></p>`
+        : '';
 
     return [
       `<div style="${box}">`,
       `<p>${greeting}</p>`,
       `<p>${intro}</p>`,
-      `<p><a href="${link}" style="display:inline-block;background:#d60037;color:#fff;padding:12px 20px;border-radius:6px;text-decoration:none">${buttonLabel}</a></p>`,
+      botao,
       `<p style="font-size:12px;color:#737887">${footer}</p>`,
       `<p style="font-size:12px;color:#737887">NetProfissionais — gerenciador de leads</p>`,
       '</div>',
     ].join('');
   }
+}
+
+/** Data e hora no fuso do produto (America/Sao_Paulo). */
+function formatarInstante(instante: Date): string {
+  return new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'America/Sao_Paulo',
+    dateStyle: 'short',
+    timeStyle: 'short',
+  }).format(instante);
+}
+
+/** Escapa o texto que entra no HTML do e-mail (título e nome vêm do usuário). */
+function escapeHtml(valor: string): string {
+  return valor
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }

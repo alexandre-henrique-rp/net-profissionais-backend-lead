@@ -1,3 +1,4 @@
+import type { MailService } from '../mail/mail.service.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
 import {
   NOTIFICATION_TYPES,
@@ -22,13 +23,31 @@ const INICIO_30 = new Date('2026-11-28T14:00:00.000Z');
 /** Evento das 13:34 UTC (4 minutos de distância). */
 const INICIO_5 = new Date('2026-11-28T13:34:00.000Z');
 
+/** Pessoas do tenant como a consulta do lembrete devolve. */
+const PESSOAS: Record<string, { id: string; name: string; email: string }> = {
+  [DONO_ID]: { id: DONO_ID, name: 'Ana Dono', email: 'ana@tenant.test' },
+  [ADMIN_ID]: { id: ADMIN_ID, name: 'Bruno Admin', email: 'bruno@tenant.test' },
+  [PARTICIPANT_ID]: {
+    id: PARTICIPANT_ID,
+    name: 'Carla Participante',
+    email: 'carla@tenant.test',
+  },
+};
+
+/** Pessoa do tenant pelo identificador. */
+function pessoa(userId: string) {
+  return PESSOAS[userId];
+}
+
 /** Evento do banco como o serviço resolve. */
 function evento(overrides: Record<string, unknown> = {}) {
   return {
     id: EVENTO_ID,
     tenantId: TENANT_ID,
     ownerUserId: DONO_ID,
+    owner: pessoa(DONO_ID),
     tenantLeadId: null,
+    tenantLead: null,
     title: 'Reunião com Solar Villa',
     description: null,
     location: null,
@@ -36,6 +55,8 @@ function evento(overrides: Record<string, unknown> = {}) {
     endsAt: new Date('2026-11-28T15:00:00.000Z'),
     reminded30StartsAt: null,
     reminded5StartsAt: null,
+    notifyClient: true,
+    notificationSettings: [],
     participants: [],
     createdAt: new Date('2026-11-20T12:00:00.000Z'),
     updatedAt: new Date('2026-11-20T12:00:00.000Z'),
@@ -78,6 +99,7 @@ describe('AgendaRemindersService', () => {
     };
   };
   let notifications: { create: ReturnType<typeof vi.fn> };
+  let mail: { sendAgendaReminder: ReturnType<typeof vi.fn> };
   let service: AgendaRemindersService;
 
   beforeEach(() => {
@@ -103,7 +125,29 @@ describe('AgendaRemindersService', () => {
                   candidato.startsAt <= where.startsAt.lte,
               ),
           ),
-        update: vi.fn().mockResolvedValue({}),
+        // Grava de verdade no evento guardado: a dedup precisa valer entre
+        // duas varreduras do mesmo teste.
+        update: vi
+          .fn()
+          .mockImplementation(
+            async ({
+              where,
+              data,
+            }: {
+              where: { id: string };
+              data: Record<string, unknown>;
+            }) => {
+              const alvo = eventos.find(
+                (candidato) => candidato.id === where.id,
+              );
+
+              if (alvo) {
+                Object.assign(alvo, data);
+              }
+
+              return alvo ?? {};
+            },
+          ),
       },
       leadTask: {
         findMany: vi
@@ -122,9 +166,11 @@ describe('AgendaRemindersService', () => {
     };
 
     notifications = { create: vi.fn().mockResolvedValue({}) };
+    mail = { sendAgendaReminder: vi.fn().mockResolvedValue(undefined) };
     service = new AgendaRemindersService(
       prisma as unknown as PrismaService,
       notifications as unknown as NotificationsService,
+      mail as unknown as MailService,
     );
   });
 
@@ -208,10 +254,10 @@ describe('AgendaRemindersService', () => {
         evento({
           startsAt: inicio,
           participants: [
-            { userId: DONO_ID },
-            { userId: ADMIN_ID },
-            { userId: PARTICIPANT_ID },
-            { userId: PARTICIPANT_ID },
+            { user: pessoa(DONO_ID) },
+            { user: pessoa(ADMIN_ID) },
+            { user: pessoa(PARTICIPANT_ID) },
+            { user: pessoa(PARTICIPANT_ID) },
           ],
         }),
       );
@@ -271,5 +317,225 @@ describe('AgendaRemindersService', () => {
         }),
       }),
     );
+  });
+
+  describe('preferência de notificação', () => {
+    it('não avisa quem desligou e avisa os demais no app e por e-mail @spec:AC-396', async () => {
+      eventos.push(
+        evento({
+          participants: [
+            { user: pessoa(ADMIN_ID) },
+            { user: pessoa(PARTICIPANT_ID) },
+          ],
+          notificationSettings: [{ userId: PARTICIPANT_ID, enabled: false }],
+        }),
+      );
+
+      const resultado = await service.scan(AGORA);
+
+      expect(resultado.lembretes).toBe(2);
+
+      const avisados = notifications.create.mock.calls.map(
+        ([dados]) => dados.userId,
+      );
+      expect(new Set(avisados)).toEqual(new Set([DONO_ID, ADMIN_ID]));
+
+      const destinatarios = mail.sendAgendaReminder.mock.calls.map(
+        ([dados]) => dados.to,
+      );
+      expect(new Set(destinatarios)).toEqual(
+        new Set(['ana@tenant.test', 'bruno@tenant.test']),
+      );
+      expect(destinatarios).not.toContain('carla@tenant.test');
+    });
+
+    it('quem desligou e depois religou antes do disparo volta a receber @spec:AC-396', async () => {
+      eventos.push(
+        evento({
+          participants: [{ user: pessoa(PARTICIPANT_ID) }],
+          notificationSettings: [{ userId: PARTICIPANT_ID, enabled: true }],
+        }),
+      );
+
+      await service.scan(AGORA);
+
+      const avisados = notifications.create.mock.calls.map(
+        ([dados]) => dados.userId,
+      );
+      expect(new Set(avisados)).toEqual(new Set([DONO_ID, PARTICIPANT_ID]));
+    });
+
+    it('com todos desligados marca o horário e religar depois não reenvia @spec:AC-399', async () => {
+      eventos.push(
+        evento({
+          participants: [{ user: pessoa(PARTICIPANT_ID) }],
+          notificationSettings: [
+            { userId: DONO_ID, enabled: false },
+            { userId: PARTICIPANT_ID, enabled: false },
+          ],
+        }),
+      );
+
+      const primeira = await service.scan(AGORA);
+
+      expect(primeira.lembretes).toBe(0);
+      expect(notifications.create).not.toHaveBeenCalled();
+      expect(mail.sendAgendaReminder).not.toHaveBeenCalled();
+      expect(prisma.agendaEvent.update).toHaveBeenCalledWith({
+        where: { id: EVENTO_ID },
+        data: { reminded30StartsAt: INICIO_30 },
+      });
+
+      // Religa e roda de novo: o horário já está marcado, então não reenvia.
+      Object.assign(eventos[0], { notificationSettings: [] });
+
+      const segunda = await service.scan(AGORA);
+
+      expect(segunda.lembretes).toBe(0);
+      expect(notifications.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('aviso ao cliente', () => {
+    it('avisa o cliente quando a flag está ligada e o contato principal tem e-mail @spec:AC-397', async () => {
+      eventos.push(
+        evento({
+          tenantLeadId: LEAD_ID,
+          tenantLead: {
+            lead: {
+              contacts: [
+                { name: 'Solar Villa', email: 'contato@solarvilla.test' },
+              ],
+            },
+          },
+        }),
+      );
+
+      const resultado = await service.scan(AGORA);
+
+      expect(mail.sendAgendaReminder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: 'contato@solarvilla.test',
+          name: 'Solar Villa',
+          link: null,
+        }),
+      );
+      // O cliente não entra na contagem de pessoas avisadas no app.
+      expect(resultado.lembretes).toBe(1);
+      expect(notifications.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('não avisa o cliente com a flag desligada @spec:AC-397', async () => {
+      eventos.push(
+        evento({
+          tenantLeadId: LEAD_ID,
+          notifyClient: false,
+          tenantLead: {
+            lead: {
+              contacts: [
+                { name: 'Solar Villa', email: 'contato@solarvilla.test' },
+              ],
+            },
+          },
+        }),
+      );
+
+      await service.scan(AGORA);
+
+      expect(mail.sendAgendaReminder).toHaveBeenCalledTimes(1);
+      expect(mail.sendAgendaReminder).not.toHaveBeenCalledWith(
+        expect.objectContaining({ to: 'contato@solarvilla.test' }),
+      );
+    });
+
+    it('não avisa o cliente sem e-mail no contato principal @spec:AC-397', async () => {
+      eventos.push(
+        evento({
+          tenantLeadId: LEAD_ID,
+          tenantLead: { lead: { contacts: [] } },
+        }),
+      );
+
+      await service.scan(AGORA);
+
+      expect(mail.sendAgendaReminder).toHaveBeenCalledTimes(1);
+      expect(mail.sendAgendaReminder).toHaveBeenCalledWith(
+        expect.objectContaining({ to: 'ana@tenant.test' }),
+      );
+    });
+
+    it('busca só o contato principal com e-mail @spec:AC-397', async () => {
+      eventos.push(evento());
+
+      await service.scan(AGORA);
+
+      const consulta = prisma.agendaEvent.findMany.mock.calls[0][0] as {
+        select: {
+          tenantLead: {
+            select: { lead: { select: { contacts: unknown } } };
+          };
+        };
+      };
+
+      expect(consulta.select.tenantLead.select.lead.select.contacts).toEqual(
+        expect.objectContaining({
+          where: { isPrimary: true, email: { not: null } },
+          take: 1,
+        }),
+      );
+    });
+  });
+
+  describe('falha de SMTP', () => {
+    it('isola a falha: o aviso no app e a dedup continuam @spec:AC-398', async () => {
+      mail.sendAgendaReminder.mockImplementation(
+        async ({ to }: { to: string }) => {
+          if (to === 'ana@tenant.test') {
+            throw new Error('SMTP fora do ar');
+          }
+        },
+      );
+
+      eventos.push(evento({ participants: [{ user: pessoa(ADMIN_ID) }] }));
+
+      const resultado = await service.scan(AGORA);
+
+      expect(resultado.lembretes).toBe(2);
+      expect(notifications.create).toHaveBeenCalledTimes(2);
+      expect(mail.sendAgendaReminder).toHaveBeenCalledTimes(2);
+      expect(prisma.agendaEvent.update).toHaveBeenCalledWith({
+        where: { id: EVENTO_ID },
+        data: { reminded30StartsAt: INICIO_30 },
+      });
+    });
+
+    it('a falha no e-mail do cliente não derruba o lembrete @spec:AC-398', async () => {
+      mail.sendAgendaReminder.mockImplementation(
+        async ({ to }: { to: string }) => {
+          if (to === 'contato@solarvilla.test') {
+            throw new Error('SMTP fora do ar');
+          }
+        },
+      );
+
+      eventos.push(
+        evento({
+          tenantLeadId: LEAD_ID,
+          tenantLead: {
+            lead: {
+              contacts: [
+                { name: 'Solar Villa', email: 'contato@solarvilla.test' },
+              ],
+            },
+          },
+        }),
+      );
+
+      const resultado = await service.scan(AGORA);
+
+      expect(resultado.lembretes).toBe(1);
+      expect(notifications.create).toHaveBeenCalledTimes(1);
+      expect(prisma.agendaEvent.update).toHaveBeenCalledTimes(1);
+    });
   });
 });
