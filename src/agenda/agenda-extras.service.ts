@@ -508,10 +508,7 @@ export class AgendaExtrasService {
     return evento;
   }
 
-  private assertCanCollaborate(
-    user: AuthUser,
-    event: LoadedAgendaEvent,
-  ): void {
+  private assertCanCollaborate(user: AuthUser, event: LoadedAgendaEvent): void {
     const isAdmin = user.operationalRole === 'ADMIN';
     const isOwner = event.ownerUserId === user.userId;
     const isParticipant = event.participants.some(

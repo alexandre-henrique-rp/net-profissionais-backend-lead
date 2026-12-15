@@ -15,23 +15,25 @@ function evento(video_url?: string) {
 }
 
 describe('CreateAgendaEventDto', () => {
-  it.each(['http://meet.example.com/reuniao', 'https://meet.google.com/abc-defg-hij'])(
+  it.each([
+    'http://meet.example.com/reuniao',
+    'https://meet.google.com/abc-defg-hij',
+  ])(
     'aceita link de videoconferência HTTP/HTTPS: %s @spec:AC-300',
     async (videoUrl) => {
       expect(await validate(evento(videoUrl))).toEqual([]);
     },
   );
 
-  it.each(['javascript:alert(1)', 'ftp://meet.example.com/reuniao', 'meet.google.com/abc-defg-hij'])(
-    'recusa link sem HTTP/HTTPS válido: %s @spec:AC-300',
-    async (videoUrl) => {
-      const erros = await validate(evento(videoUrl));
+  it.each([
+    'javascript:alert(1)',
+    'ftp://meet.example.com/reuniao',
+    'meet.google.com/abc-defg-hij',
+  ])('recusa link sem HTTP/HTTPS válido: %s @spec:AC-300', async (videoUrl) => {
+    const erros = await validate(evento(videoUrl));
 
-      expect(erros).toEqual([
-        expect.objectContaining({ property: 'video_url' }),
-      ]);
-    },
-  );
+    expect(erros).toEqual([expect.objectContaining({ property: 'video_url' })]);
+  });
 
   it('recusa identificador inválido na lista de participantes @spec:AC-298', async () => {
     const dto = plainToInstance(CreateAgendaEventDto, {

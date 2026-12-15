@@ -10,7 +10,10 @@ import {
 
 /** Corpo do `POST /agenda/:id/subtasks`. */
 export class CreateAgendaSubtaskDto {
-  @ApiProperty({ example: 'Enviar proposta atualizada por e-mail', maxLength: 200 })
+  @ApiProperty({
+    example: 'Enviar proposta atualizada por e-mail',
+    maxLength: 200,
+  })
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @IsNotEmpty({ message: 'Informe o título da subtarefa.' })
@@ -20,7 +23,10 @@ export class CreateAgendaSubtaskDto {
 
 /** Corpo do `PATCH /agenda/:id/subtasks/:subtaskId`. */
 export class UpdateAgendaSubtaskDto {
-  @ApiPropertyOptional({ example: 'Validar assinatura do contrato', maxLength: 200 })
+  @ApiPropertyOptional({
+    example: 'Validar assinatura do contrato',
+    maxLength: 200,
+  })
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsOptional()
   @IsString()

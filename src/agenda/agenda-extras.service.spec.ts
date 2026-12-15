@@ -334,7 +334,11 @@ describe('AgendaExtrasService', () => {
       size_bytes: 1024,
     });
 
-    const baixado = await service.downloadAttachment(terceiro, EVENTO_ID, 'att-1');
+    const baixado = await service.downloadAttachment(
+      terceiro,
+      EVENTO_ID,
+      'att-1',
+    );
     expect(baixado.fileName).toBe('proposta.pdf');
     expect(baixado.buffer.toString()).toBe('conteudo-pdf');
 
