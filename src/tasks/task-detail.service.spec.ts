@@ -107,6 +107,7 @@ describe('TaskDetailService', () => {
     taskSubtask: { findMany: ReturnType<typeof vi.fn> };
     taskComment: { findMany: ReturnType<typeof vi.fn> };
     taskView: { findMany: ReturnType<typeof vi.fn> };
+    taskAttachment: { findMany: ReturnType<typeof vi.fn> };
     taskParticipant: {
       createMany: ReturnType<typeof vi.fn>;
       deleteMany: ReturnType<typeof vi.fn>;
@@ -156,6 +157,7 @@ describe('TaskDetailService', () => {
       },
       taskComment: { findMany: vi.fn(async () => []) },
       taskView: { findMany: vi.fn(async () => []) },
+      taskAttachment: { findMany: vi.fn(async () => []) },
       taskParticipant: {
         createMany: vi.fn(async () => ({ count: 1 })),
         deleteMany: vi.fn(async () => ({ count: 1 })),
@@ -239,6 +241,7 @@ describe('TaskDetailService', () => {
       ]);
       expect(detalhe.subtasks_total).toBe(3);
       expect(detalhe.subtasks_done).toBe(1);
+      expect(detalhe.attachments).toEqual([]);
       expect(detalhe.created_by).toEqual({
         id: USER_ID,
         name: 'Ana Vendedora',

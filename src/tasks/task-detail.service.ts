@@ -36,6 +36,17 @@ export interface TaskDetailView {
   last_viewed_at: Date;
 }
 
+/** Arquivo anexado à tarefa (metadados sem conteúdo binário). */
+export interface TaskDetailAttachment {
+  id: string;
+  file_name: string;
+  mime_type: string;
+  size_bytes: number;
+  author_id: string | null;
+  author_name: string;
+  created_at: Date;
+}
+
 /** Tarefa completa: o que o painel mostra. */
 export interface TaskDetail {
   id: string;
@@ -57,6 +68,7 @@ export interface TaskDetail {
   subtasks_done: number;
   comments: TaskDetailComment[];
   views: TaskDetailView[];
+  attachments: TaskDetailAttachment[];
 }
 
 const DETAIL_SELECT = {
@@ -117,7 +129,7 @@ export class TaskDetailService {
   async get(user: AuthUser, taskId: string): Promise<TaskDetail> {
     const tarefa = await this.loadTask(user, taskId);
 
-    const [subtarefas, comentarios, visualizacoes] = await Promise.all([
+    const [subtarefas, comentarios, visualizacoes, anexos] = await Promise.all([
       this.prisma.taskSubtask.findMany({
         where: { taskId: tarefa.id },
         orderBy: [{ position: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
@@ -144,9 +156,22 @@ export class TaskDetailService {
           user: { select: { id: true, name: true } },
         },
       }),
+      this.prisma.taskAttachment.findMany({
+        where: { taskId: tarefa.id },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: {
+          id: true,
+          fileName: true,
+          mimeType: true,
+          sizeBytes: true,
+          userId: true,
+          authorName: true,
+          createdAt: true,
+        },
+      }),
     ]);
 
-    return toDetail(tarefa, subtarefas, comentarios, visualizacoes);
+    return toDetail(tarefa, subtarefas, comentarios, visualizacoes, anexos);
   }
 
   /** `PATCH /tasks/:id` — campos do painel e/ou mover. */
@@ -492,6 +517,15 @@ function toDetail(
     lastViewedAt: Date;
     user: { id: string; name: string };
   }[],
+  anexos: {
+    id: string;
+    fileName: string;
+    mimeType: string;
+    sizeBytes: number;
+    userId: string | null;
+    authorName: string;
+    createdAt: Date;
+  }[],
 ): TaskDetail {
   return {
     id: tarefa.id,
@@ -528,6 +562,15 @@ function toDetail(
       name: visualizacao.user.name,
       first_viewed_at: visualizacao.firstViewedAt,
       last_viewed_at: visualizacao.lastViewedAt,
+    })),
+    attachments: anexos.map((anexo) => ({
+      id: anexo.id,
+      file_name: anexo.fileName,
+      mime_type: anexo.mimeType,
+      size_bytes: anexo.sizeBytes,
+      author_id: anexo.userId,
+      author_name: anexo.authorName,
+      created_at: anexo.createdAt,
     })),
   };
 }

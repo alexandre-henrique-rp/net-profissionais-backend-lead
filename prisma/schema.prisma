@@ -166,6 +166,7 @@ model User {
   agendaParticipations       AgendaEventParticipant[]
   agendaComments             AgendaEventComment[]
   agendaAttachments          AgendaEventAttachment[]
+  taskAttachments            TaskAttachment[]
   agendaNotificationSettings AgendaEventNotificationSetting[]
   notifications              Notification[]
   leadTasks                  LeadTask[]
@@ -736,6 +737,7 @@ model Task {
   views        TaskView[]
   reminders    TaskReminder[]
   labels       TaskLabelLink[]
+  attachments  TaskAttachment[]
 
   @@index([tenantId, pageId, columnId, position])
   @@index([tenantId, assigneeId, dueAt])
@@ -859,4 +861,22 @@ model TaskLabelLink {
 
   @@unique([taskId, labelId])
   @@index([labelId])
+}
+
+/// Arquivo anexado a uma tarefa (armazenado no PostgreSQL para sobreviver a deploys).
+model TaskAttachment {
+  id         String   @id @default(uuid()) @db.Uuid
+  taskId     String   @db.Uuid
+  userId     String?  @db.Uuid
+  authorName String
+  fileName   String   @db.VarChar(255)
+  mimeType   String   @db.VarChar(150)
+  sizeBytes  Int
+  content    Bytes
+  createdAt  DateTime @default(now())
+
+  task Task  @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([taskId, createdAt])
 }

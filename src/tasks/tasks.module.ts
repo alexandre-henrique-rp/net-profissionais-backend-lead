@@ -4,6 +4,8 @@ import { env } from '../config/env.js';
 import { NotificationsModule } from '../notifications/notifications.module.js';
 import { TaskAccessController } from './task-access.controller.js';
 import { TaskAccessService } from './task-access.service.js';
+import { TaskAttachmentsController } from './task-attachments.controller.js';
+import { TaskAttachmentsService } from './task-attachments.service.js';
 import { TaskBoardController } from './task-board.controller.js';
 import { TaskBoardService } from './task-board.service.js';
 import { TaskColumnsController } from './task-columns.controller.js';
@@ -56,6 +58,7 @@ import { TaskViewsService } from './task-views.service.js';
     TaskCommentsController,
     TaskViewsController,
     TaskRemindersController,
+    TaskAttachmentsController,
     TaskTasksController,
   ],
   providers: [
@@ -69,6 +72,7 @@ import { TaskViewsService } from './task-views.service.js';
     TaskCommentsService,
     TaskViewsService,
     TaskRemindersService,
+    TaskAttachmentsService,
     TaskRemindersProcessor,
     TaskRemindersScheduler,
   ],
@@ -83,6 +87,7 @@ import { TaskViewsService } from './task-views.service.js';
     TaskCommentsService,
     TaskViewsService,
     TaskRemindersService,
+    TaskAttachmentsService,
   ],
 })
 export class TasksModule {}

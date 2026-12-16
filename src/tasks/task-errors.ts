@@ -35,4 +35,14 @@ export const TASK_ERROR_CODES = {
   commentNotFound: 'TASK_COMMENT_NOT_FOUND',
   /** O lembrete não existe nesta tarefa — ou é de outra pessoa. */
   reminderNotFound: 'TASK_REMINDER_NOT_FOUND',
+  /** O anexo não existe nesta tarefa. */
+  attachmentNotFound: 'TASK_ATTACHMENT_NOT_FOUND',
+  /** Nenhum arquivo válido foi enviado no upload. */
+  invalidAttachment: 'INVALID_ATTACHMENT',
+  /** O arquivo ultrapassa o limite de 10 MB. */
+  attachmentTooLarge: 'ATTACHMENT_TOO_LARGE',
+  /** A extensão ou MIME do arquivo não é permitida. */
+  attachmentTypeNotAllowed: 'ATTACHMENT_TYPE_NOT_ALLOWED',
+  /** A tarefa atingiu o limite máximo de arquivos anexados. */
+  attachmentLimitReached: 'ATTACHMENT_LIMIT_REACHED',
 } as const;

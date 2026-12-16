@@ -76,6 +76,7 @@ const MODELOS_MVP = [
   'TaskReminder',
   'TaskLabel',
   'TaskLabelLink',
+  'TaskAttachment',
 ];
 
 /** As 12 tabelas do módulo Tarefas, na ordem em que a migration as cria. */
@@ -92,6 +93,7 @@ const MODELOS_TAREFAS = [
   'TaskReminder',
   'TaskLabel',
   'TaskLabelLink',
+  'TaskAttachment',
 ];
 
 const blocoDoSchema = (nome: string): string => {
@@ -410,5 +412,16 @@ describe('schema Prisma do MVP', () => {
         `CREATE INDEX "${modelo}_deletedAt_idx" ON "${modelo}"("deletedAt");`,
       );
     }
+  });
+
+  it('declara TaskAttachment com índice por tarefa e cascata adequada', () => {
+    const anexo = blocoDoSchema('TaskAttachment');
+    expect(anexo).toMatch(/@@index\(\[taskId, createdAt\]\)/);
+    expect(anexo).toMatch(
+      /task\s+Task\s+@relation\(fields: \[taskId\], references: \[id\], onDelete: Cascade\)/,
+    );
+    expect(anexo).toMatch(
+      /user\s+User\?\s+@relation\(fields: \[userId\], references: \[id\], onDelete: SetNull\)/,
+    );
   });
 });
