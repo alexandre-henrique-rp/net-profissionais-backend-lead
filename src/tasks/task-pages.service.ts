@@ -1,7 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import type { AuthUser } from '../common/auth/auth.types.js';
 import { BusinessException } from '../common/errors/business.exception.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { RealtimeEventsService } from '../realtime/realtime-events.service.js';
 import type {
   AddTaskPageMembersDto,
   CreateTaskPageDto,
@@ -65,6 +66,7 @@ export class TaskPagesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly access: TaskAccessService,
+    @Optional() private readonly realtime?: RealtimeEventsService,
   ) {}
 
   /** `GET /tasks/pages` — Admin vê todas; a pessoa vê as de que é membro. */
@@ -110,6 +112,12 @@ export class TaskPagesService {
       select: PAGINA_SELECT,
     });
 
+    this.emitPagesChanged(user.tenantId, {
+      scope: 'pages',
+      action: 'created',
+      page_id: pagina.id,
+    });
+
     return toPageResponse(pagina);
   }
 
@@ -134,6 +142,12 @@ export class TaskPagesService {
       select: PAGINA_SELECT,
     });
 
+    this.emitPagesChanged(user.tenantId, {
+      scope: 'pages',
+      action: 'updated',
+      page_id: pagina.id,
+    });
+
     return toPageResponse(pagina);
   }
 
@@ -154,6 +168,12 @@ export class TaskPagesService {
     await this.prisma.taskPage.update({
       where: { id },
       data: { deletedAt: new Date() },
+    });
+
+    this.emitPagesChanged(user.tenantId, {
+      scope: 'pages',
+      action: 'deleted',
+      page_id: id,
     });
 
     return { deleted: true, id };
@@ -180,6 +200,12 @@ export class TaskPagesService {
       where: { id },
       data: { deletedAt: null },
       select: PAGINA_SELECT,
+    });
+
+    this.emitPagesChanged(user.tenantId, {
+      scope: 'pages',
+      action: 'restored',
+      page_id: restaurada.id,
     });
 
     return toPageResponse(restaurada);
@@ -229,6 +255,13 @@ export class TaskPagesService {
       skipDuplicates: true,
     });
 
+    this.emitPagesChanged(user.tenantId, {
+      scope: 'members',
+      action: 'added',
+      page_id: pageId,
+      user_ids: dto.user_ids,
+    });
+
     return this.members(pageId);
   }
 
@@ -252,6 +285,13 @@ export class TaskPagesService {
         'Esta pessoa não é membro desta página de tarefas.',
       );
     }
+
+    this.emitPagesChanged(user.tenantId, {
+      scope: 'members',
+      action: 'removed',
+      page_id: pageId,
+      user_id: userId,
+    });
 
     return { deleted: true, page_id: pageId, user_id: userId };
   }
@@ -369,6 +409,17 @@ export class TaskPagesService {
       TASK_ERROR_CODES.forbidden,
       'Somente o Administrador gerencia as páginas de tarefas.',
     );
+  }
+
+  private emitPagesChanged(
+    tenantId: string,
+    payload: Record<string, unknown>,
+  ): void {
+    this.realtime?.emit({
+      tenantId,
+      type: 'tasks.changed',
+      payload,
+    });
   }
 }
 

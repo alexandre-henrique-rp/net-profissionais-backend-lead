@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { BullModule } from '@nestjs/bullmq';
 import { env } from '../config/env.js';
 import { NotificationsModule } from '../notifications/notifications.module.js';
+import { RealtimeModule } from '../realtime/realtime.module.js';
 import { TaskAccessController } from './task-access.controller.js';
 import { TaskAccessService } from './task-access.service.js';
 import { TaskAttachmentsController } from './task-attachments.controller.js';
@@ -47,6 +48,7 @@ import { TaskViewsService } from './task-views.service.js';
     BullModule.forRoot({ connection: { url: env().REDIS_URL } }),
     BullModule.registerQueue({ name: TASK_REMINDERS_QUEUE }),
     NotificationsModule,
+    RealtimeModule,
   ],
   controllers: [
     TaskAccessController,

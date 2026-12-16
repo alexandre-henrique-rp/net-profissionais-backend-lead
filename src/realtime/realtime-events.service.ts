@@ -3,7 +3,11 @@ import { type Observable, Subject, filter } from 'rxjs';
 
 /** Tipos de evento que viajam no tempo real. */
 export type RealtimeEventType =
-  'notification' | 'agenda.changed' | 'pipeline.changed' | 'lead.task.changed';
+  | 'notification'
+  | 'agenda.changed'
+  | 'pipeline.changed'
+  | 'lead.task.changed'
+  | 'tasks.changed';
 
 /** Evento publicado no barramento. */
 export interface RealtimeEvent {

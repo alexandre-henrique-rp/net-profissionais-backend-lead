@@ -1,7 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import type { AuthUser } from '../common/auth/auth.types.js';
 import { BusinessException } from '../common/errors/business.exception.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { RealtimeEventsService } from '../realtime/realtime-events.service.js';
 import type { GrantTaskAccessDto } from './dto/task-access.dto.js';
 import { TASK_ERROR_CODES } from './task-errors.js';
 
@@ -31,7 +32,10 @@ interface AcessoComPessoas {
  */
 @Injectable()
 export class TaskAccessService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly realtime?: RealtimeEventsService,
+  ) {}
 
   /**
    * `GET /tasks/access/me` — o menu "Tarefa" só aparece com `has_access`.
@@ -91,6 +95,17 @@ export class TaskAccessService {
       select: this.selectComPessoas,
     });
 
+    this.realtime?.emit({
+      tenantId: user.tenantId,
+      userId: dto.user_id,
+      type: 'tasks.changed',
+      payload: {
+        scope: 'access',
+        action: 'granted',
+        user_id: dto.user_id,
+      },
+    });
+
     return toAccessResponse(acesso);
   }
 
@@ -126,6 +141,17 @@ export class TaskAccessService {
       await tx.taskAccess.delete({ where: { id: acesso.id } });
 
       return removidos.count;
+    });
+
+    this.realtime?.emit({
+      tenantId: user.tenantId,
+      userId,
+      type: 'tasks.changed',
+      payload: {
+        scope: 'access',
+        action: 'revoked',
+        user_id: userId,
+      },
     });
 
     return { deleted: true, user_id: userId, memberships_removed: memberships };

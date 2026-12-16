@@ -32,7 +32,7 @@ export class RealtimeController {
   @ApiOperation({
     summary: 'Fluxo de eventos em tempo real (SSE)',
     description:
-      'Mantém aberto um fluxo `text/event-stream` com os eventos do tenant. Eventos: `notification`, `agenda.changed`, `pipeline.changed`, `lead.task.changed`.',
+      'Mantém aberto um fluxo `text/event-stream` com os eventos do tenant. Eventos: `notification`, `agenda.changed`, `pipeline.changed`, `lead.task.changed`, `tasks.changed`.',
   })
   @ApiResponse({ status: 200, description: 'Fluxo de eventos.' })
   @ApiResponse({ status: 401, description: 'Sessão ausente ou expirada.' })

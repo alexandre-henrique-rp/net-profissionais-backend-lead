@@ -1,6 +1,7 @@
 import type { AuthUser } from '../common/auth/auth.types.js';
 import { BusinessException } from '../common/errors/business.exception.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
+import type { RealtimeEventsService } from '../realtime/realtime-events.service.js';
 import { TaskAccessService } from './task-access.service.js';
 
 const TENANT_ID = '11111111-1111-4111-8111-111111111111';
@@ -271,6 +272,38 @@ describe('TaskAccessService', () => {
 
       // O Admin não consulta o banco: o acesso dele é implícito.
       expect(prisma.taskAccess.findFirst).toHaveBeenCalledTimes(2);
+    });
+
+    it('publica tasks.changed em tempo real ao conceder ou revogar acesso', async () => {
+      const realtime = { emit: vi.fn() };
+      const comRealtime = new TaskAccessService(
+        prisma as unknown as PrismaService,
+        realtime as unknown as RealtimeEventsService,
+      );
+
+      await comRealtime.grant(admin, { user_id: SEM_ACESSO_ID });
+      expect(realtime.emit).toHaveBeenCalledWith({
+        tenantId: TENANT_ID,
+        userId: SEM_ACESSO_ID,
+        type: 'tasks.changed',
+        payload: {
+          scope: 'access',
+          action: 'granted',
+          user_id: SEM_ACESSO_ID,
+        },
+      });
+
+      await comRealtime.revoke(admin, VENDEDOR_ID);
+      expect(realtime.emit).toHaveBeenCalledWith({
+        tenantId: TENANT_ID,
+        userId: VENDEDOR_ID,
+        type: 'tasks.changed',
+        payload: {
+          scope: 'access',
+          action: 'revoked',
+          user_id: VENDEDOR_ID,
+        },
+      });
     });
   });
 });

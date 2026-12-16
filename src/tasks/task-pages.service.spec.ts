@@ -1,6 +1,7 @@
 import type { AuthUser } from '../common/auth/auth.types.js';
 import { BusinessException } from '../common/errors/business.exception.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
+import type { RealtimeEventsService } from '../realtime/realtime-events.service.js';
 import { TaskAccessService } from './task-access.service.js';
 import { TaskPagesService } from './task-pages.service.js';
 
@@ -461,6 +462,68 @@ describe('TaskPagesService', () => {
 
       expect(erro.getStatus()).toBe(403);
       expect(erro.code).toBe('FORBIDDEN');
+    });
+  });
+
+  describe('tempo real', () => {
+    it('publica tasks.changed ao criar, editar, excluir, restaurar e alterar membros da página', async () => {
+      const realtime = { emit: vi.fn() };
+      const cliente = prisma as unknown as PrismaService;
+      const comRealtime = new TaskPagesService(
+        cliente,
+        new TaskAccessService(cliente),
+        realtime as unknown as RealtimeEventsService,
+      );
+
+      await comRealtime.create(admin, { name: 'Suporte' });
+      await comRealtime.update(admin, PAGE_ID, { name: 'Suporte N2' });
+      await comRealtime.remove(admin, PAGE_ID);
+      await comRealtime.restore(admin, PAGE_ID);
+      await comRealtime.addMembers(admin, PAGE_ID, {
+        user_ids: [NAO_MEMBRO_ID],
+      });
+      await comRealtime.removeMember(admin, PAGE_ID, VENDEDOR_ID);
+
+      expect(realtime.emit).toHaveBeenNthCalledWith(1, {
+        tenantId: TENANT_ID,
+        type: 'tasks.changed',
+        payload: { scope: 'pages', action: 'created', page_id: PAGE_ID },
+      });
+      expect(realtime.emit).toHaveBeenNthCalledWith(2, {
+        tenantId: TENANT_ID,
+        type: 'tasks.changed',
+        payload: { scope: 'pages', action: 'updated', page_id: PAGE_ID },
+      });
+      expect(realtime.emit).toHaveBeenNthCalledWith(3, {
+        tenantId: TENANT_ID,
+        type: 'tasks.changed',
+        payload: { scope: 'pages', action: 'deleted', page_id: PAGE_ID },
+      });
+      expect(realtime.emit).toHaveBeenNthCalledWith(4, {
+        tenantId: TENANT_ID,
+        type: 'tasks.changed',
+        payload: { scope: 'pages', action: 'restored', page_id: PAGE_ID },
+      });
+      expect(realtime.emit).toHaveBeenNthCalledWith(5, {
+        tenantId: TENANT_ID,
+        type: 'tasks.changed',
+        payload: {
+          scope: 'members',
+          action: 'added',
+          page_id: PAGE_ID,
+          user_ids: [NAO_MEMBRO_ID],
+        },
+      });
+      expect(realtime.emit).toHaveBeenNthCalledWith(6, {
+        tenantId: TENANT_ID,
+        type: 'tasks.changed',
+        payload: {
+          scope: 'members',
+          action: 'removed',
+          page_id: PAGE_ID,
+          user_id: VENDEDOR_ID,
+        },
+      });
     });
   });
 });
