@@ -94,6 +94,7 @@ export class AgendaRemindersService {
     const candidatos = await this.prisma.agendaEvent.findMany({
       where: {
         startsAt: { gt: agora, lte: limite },
+        deletedAt: null,
       },
       select: {
         id: true,

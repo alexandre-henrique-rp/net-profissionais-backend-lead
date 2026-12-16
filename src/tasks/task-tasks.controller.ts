@@ -92,6 +92,23 @@ export class TaskTasksController {
     return this.detail.remove(user, id);
   }
 
+  @Post(':id/restore')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Desfaz a exclusão da tarefa',
+    description:
+      'Devolve a tarefa ao quadro com subtarefas, comentários, etiquetas, participantes e lembretes. Mesma permissão da exclusão.',
+  })
+  @ApiResponse({ status: 200, description: 'Tarefa restaurada.' })
+  @ApiResponse({
+    status: 403,
+    description: 'Não é quem criou nem Administrador.',
+  })
+  @ApiResponse({ status: 404, description: '`TASK_NOT_FOUND`.' })
+  restore(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.detail.restore(user, id);
+  }
+
   @Post(':id/participants')
   @ApiOperation({
     summary: 'Adiciona participante à tarefa',

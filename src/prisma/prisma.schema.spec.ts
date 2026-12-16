@@ -396,4 +396,19 @@ describe('schema Prisma do MVP', () => {
       );
     }
   });
+
+  it('cria o carimbo de exclusão lógica nas tabelas do núcleo @spec:AC-428', () => {
+    const modelos = ['Task', 'TaskColumn', 'TaskPage', 'AgendaEvent'];
+
+    for (const modelo of modelos) {
+      expect(blocoDoSchema(modelo)).toMatch(/deletedAt\s+DateTime\?/);
+      expect(blocoDoSchema(modelo)).toMatch(/@@index\(\[deletedAt\]\)/);
+      expect(migrations).toContain(
+        `ALTER TABLE "${modelo}" ADD COLUMN     "deletedAt" TIMESTAMP(3);`,
+      );
+      expect(migrations).toContain(
+        `CREATE INDEX "${modelo}_deletedAt_idx" ON "${modelo}"("deletedAt");`,
+      );
+    }
+  });
 });

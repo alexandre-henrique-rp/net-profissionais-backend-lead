@@ -156,7 +156,10 @@ export class AgendaService {
     user: AuthUser,
     query: AgendaQueryDto,
   ): Promise<AgendaEventSummaryResponse[]> {
-    const where: Record<string, unknown> = { tenantId: user.tenantId };
+    const where: Record<string, unknown> = {
+      tenantId: user.tenantId,
+      deletedAt: null,
+    };
 
     if (query.from || query.to) {
       where.startsAt = {
@@ -377,7 +380,11 @@ export class AgendaService {
     const evento = await this.findEvent(id, user.tenantId);
     this.assertCanEdit(user, evento.ownerUserId);
 
-    await this.prisma.agendaEvent.delete({ where: { id } });
+    // Exclusão lógica: o evento some da agenda e o "Desfazer" o devolve.
+    await this.prisma.agendaEvent.update({
+      where: { id },
+      data: { deletedAt: new Date() },
+    });
 
     this.realtime.emit({
       tenantId: user.tenantId,
@@ -386,6 +393,35 @@ export class AgendaService {
     });
 
     return { deleted: true, id };
+  }
+
+  /** `POST /agenda/:id/restore` — desfaz a exclusão; a mesma permissão. */
+  async restore(user: AuthUser, id: string): Promise<AgendaEventResponse> {
+    const evento = await this.prisma.agendaEvent.findFirst({
+      where: { id, tenantId: user.tenantId, deletedAt: { not: null } },
+    });
+
+    if (!evento) {
+      throw new BusinessException(
+        404,
+        AGENDA_ERROR_CODES.eventNotFound,
+        'Evento não encontrado nesta corporação.',
+      );
+    }
+
+    this.assertCanEdit(user, evento.ownerUserId);
+
+    const restaurado = await this.prisma.agendaEvent.update({
+      where: { id },
+      data: { deletedAt: null },
+      include: AGENDA_EVENT_INCLUDE,
+    });
+
+    const resposta = toAgendaEventResponse(restaurado);
+
+    this.emitirMudanca(user.tenantId, resposta);
+
+    return resposta;
   }
 
   // ------------------------------------------------------------------ interno
@@ -424,7 +460,7 @@ export class AgendaService {
 
   private async findEvent(id: string, tenantId: string) {
     const evento = await this.prisma.agendaEvent.findFirst({
-      where: { id, tenantId },
+      where: { id, tenantId, deletedAt: null },
     });
 
     if (!evento) {

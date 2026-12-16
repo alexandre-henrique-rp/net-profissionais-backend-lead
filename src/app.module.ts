@@ -18,6 +18,7 @@ import { PipelineModule } from './pipeline/pipeline.module.js';
 import { StagesModule } from './stages/stages.module.js';
 import { TasksModule } from './tasks/tasks.module.js';
 import { SearchModule } from './search/search.module.js';
+import { TrashModule } from './trash/trash.module.js';
 import { ExportModule } from './export/export.module.js';
 import { LeadDetailModule } from './lead-detail/lead-detail.module.js';
 import { WebhookModule } from './webhook/webhook.module.js';
@@ -70,6 +71,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     StagesModule,
     TasksModule,
     SearchModule,
+    TrashModule,
     ExportModule,
     LeadDetailModule,
 

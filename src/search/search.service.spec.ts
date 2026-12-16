@@ -200,6 +200,7 @@ describe('SearchService', () => {
 
       expect(agenda).toEqual({
         tenantId: TENANT_ID,
+        deletedAt: null,
         title: { contains: 'solar', mode: 'insensitive' },
       });
     });

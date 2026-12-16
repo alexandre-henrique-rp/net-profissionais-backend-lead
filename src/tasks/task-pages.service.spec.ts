@@ -295,8 +295,9 @@ describe('TaskPagesService', () => {
 
       const removida = await service.remove(admin, PAGE_ID);
 
-      expect(prisma.taskPage.delete).toHaveBeenCalledWith({
+      expect(prisma.taskPage.update).toHaveBeenCalledWith({
         where: { id: PAGE_ID },
+        data: { deletedAt: expect.any(Date) },
       });
       expect(removida).toEqual({ deleted: true, id: PAGE_ID });
     });
@@ -325,13 +326,16 @@ describe('TaskPagesService', () => {
 
       expect(prisma.taskPage.findMany).toHaveBeenNthCalledWith(
         1,
-        expect.objectContaining({ where: { tenantId: TENANT_ID } }),
+        expect.objectContaining({
+          where: { tenantId: TENANT_ID, deletedAt: null },
+        }),
       );
       expect(prisma.taskPage.findMany).toHaveBeenNthCalledWith(
         2,
         expect.objectContaining({
           where: {
             tenantId: TENANT_ID,
+            deletedAt: null,
             members: { some: { userId: VENDEDOR_ID } },
           },
         }),
@@ -436,6 +440,27 @@ describe('TaskPagesService', () => {
       expect(remover.getStatus()).toBe(403);
       expect(inexistente.getStatus()).toBe(404);
       expect(inexistente.code).toBe('TASK_PAGE_MEMBER_NOT_FOUND');
+    });
+  });
+
+  describe('exclusão lógica', () => {
+    it('página excluída volta no restaurar, com colunas, tarefas e etiquetas @spec:AC-424', async () => {
+      const restaurada = await service.restore(admin, PAGE_ID);
+
+      expect(prisma.taskPage.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: PAGE_ID },
+          data: { deletedAt: null },
+        }),
+      );
+      expect(restaurada.id).toBe(PAGE_ID);
+    });
+
+    it('só o Administrador restaura a página @spec:AC-426', async () => {
+      const erro = await catchBusinessError(service.restore(membro, PAGE_ID));
+
+      expect(erro.getStatus()).toBe(403);
+      expect(erro.code).toBe('FORBIDDEN');
     });
   });
 });

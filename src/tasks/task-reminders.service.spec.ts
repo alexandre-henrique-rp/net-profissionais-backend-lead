@@ -206,12 +206,16 @@ describe('TaskRemindersService', () => {
       );
     });
 
-    it('procura só o que chegou na hora e ainda não foi enviado @spec:AC-405', async () => {
+    it('procura só o que chegou na hora, ainda não foi enviado e não está excluído @spec:AC-405', async () => {
       await service.scan(AGORA);
 
       expect(prisma.taskReminder.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { remindAt: { lte: AGORA }, sentAt: null },
+          where: {
+            remindAt: { lte: AGORA },
+            sentAt: null,
+            task: { deletedAt: null, page: { deletedAt: null } },
+          },
         }),
       );
     });

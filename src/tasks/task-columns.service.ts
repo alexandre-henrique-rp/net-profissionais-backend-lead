@@ -143,6 +143,7 @@ export class TaskColumnsService {
    *
    * Coluna vazia sai direto. Coluna com tarefa só sai com `move_to`: as
    * tarefas vão para o fim da coluna de destino, na ordem em que estavam.
+   * A exclusão é lógica: a coluna some do quadro e o "Desfazer" a devolve.
    */
   async remove(
     user: AuthUser,
@@ -153,7 +154,7 @@ export class TaskColumnsService {
     await this.pages.assertCanReadPage(user, coluna.pageId);
 
     const tarefas = await this.prisma.task.count({
-      where: { columnId: coluna.id },
+      where: { columnId: coluna.id, deletedAt: null },
     });
 
     if (tarefas > 0 && !moveTo) {
@@ -193,12 +194,12 @@ export class TaskColumnsService {
     await this.prisma.$transaction(async (tx) => {
       if (colunaDestino && tarefas > 0) {
         const { _max } = await tx.task.aggregate({
-          where: { columnId: colunaDestino.id },
+          where: { columnId: colunaDestino.id, deletedAt: null },
           _max: { position: true },
         });
         const base = (_max.position ?? -1) + 1;
         const alvos = await tx.task.findMany({
-          where: { columnId: coluna.id },
+          where: { columnId: coluna.id, deletedAt: null },
           orderBy: [{ position: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
           select: { id: true, completedAt: true },
         });
@@ -217,11 +218,38 @@ export class TaskColumnsService {
         }
       }
 
-      await tx.taskColumn.delete({ where: { id: coluna.id } });
+      await tx.taskColumn.update({
+        where: { id: coluna.id },
+        data: { deletedAt: new Date() },
+      });
       await this.ordenarColunas(tx, coluna.pageId);
     });
 
     return { deleted: true, id: coluna.id, moved: colunaDestino ? tarefas : 0 };
+  }
+
+  /**
+   * `POST /tasks/columns/:id/restore` — desfaz a exclusão.
+   *
+   * A coluna volta para o fim da página. Quem foi movido na exclusão continua
+   * na coluna de destino: devolver cada tarefa exigiria guardar onde ela estava.
+   */
+  async restore(user: AuthUser, columnId: string): Promise<TaskColumnResponse> {
+    const coluna = await this.findDeletedColumn(columnId, user.tenantId);
+    await this.pages.assertCanReadPage(user, coluna.pageId);
+
+    const restaurada = await this.prisma.$transaction(async (tx) => {
+      await tx.taskColumn.update({
+        where: { id: coluna.id },
+        data: { deletedAt: null },
+      });
+
+      const ordenadas = await this.ordenarColunas(tx, coluna.pageId);
+
+      return ordenadas.find((item) => item.id === coluna.id) ?? coluna;
+    });
+
+    return toColumnResponse(restaurada);
   }
 
   // ------------------------------------------------------------------ interno
@@ -229,7 +257,30 @@ export class TaskColumnsService {
   private async findColumn(id: string, tenantId: string): Promise<Coluna> {
     const coluna = isUuid(id)
       ? await this.prisma.taskColumn.findFirst({
-          where: { id, page: { tenantId } },
+          where: { id, deletedAt: null, page: { tenantId, deletedAt: null } },
+          select: COLUNA_SELECT,
+        })
+      : null;
+
+    if (!coluna) {
+      throw new BusinessException(
+        404,
+        TASK_ERROR_CODES.columnNotFound,
+        'Coluna não encontrada nesta corporação.',
+      );
+    }
+
+    return coluna;
+  }
+
+  /** Coluna já excluída — só o "Desfazer" chega aqui. */
+  private async findDeletedColumn(
+    id: string,
+    tenantId: string,
+  ): Promise<Coluna> {
+    const coluna = isUuid(id)
+      ? await this.prisma.taskColumn.findFirst({
+          where: { id, deletedAt: { not: null }, page: { tenantId } },
           select: COLUNA_SELECT,
         })
       : null;
@@ -252,7 +303,7 @@ export class TaskColumnsService {
     if (!isUuid(id)) return null;
 
     return this.prisma.taskColumn.findFirst({
-      where: { id, pageId },
+      where: { id, pageId, deletedAt: null, page: { deletedAt: null } },
       select: COLUNA_SELECT,
     });
   }
@@ -270,7 +321,7 @@ export class TaskColumnsService {
     inserir?: { id: string; position?: number },
   ): Promise<Coluna[]> {
     const todas = await tx.taskColumn.findMany({
-      where: { pageId },
+      where: { pageId, deletedAt: null },
       orderBy: [{ position: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
       select: COLUNA_SELECT,
     });

@@ -94,4 +94,21 @@ export class TaskColumnsController {
   ) {
     return this.columns.remove(user, id, moveTo);
   }
+
+  @Post('columns/:id/restore')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Desfaz a exclusão da coluna',
+    description:
+      'A coluna volta para o fim da página. As tarefas movidas na exclusão continuam na coluna de destino.',
+  })
+  @ApiResponse({ status: 200, description: 'Coluna restaurada.' })
+  @ApiResponse({
+    status: 403,
+    description: 'Sem acesso ao módulo ou não membro.',
+  })
+  @ApiResponse({ status: 404, description: '`TASK_COLUMN_NOT_FOUND`.' })
+  restore(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.columns.restore(user, id);
+  }
 }

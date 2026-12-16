@@ -94,7 +94,7 @@ export class AgendaNotificationsService {
     eventId: string,
   ): Promise<EventoComParticipantes> {
     const evento = await this.prisma.agendaEvent.findFirst({
-      where: { id: eventId, tenantId: user.tenantId },
+      where: { id: eventId, tenantId: user.tenantId, deletedAt: null },
       select: {
         id: true,
         ownerUserId: true,

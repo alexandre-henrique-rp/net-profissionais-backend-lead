@@ -191,6 +191,7 @@ export class SearchService {
         // busca acompanha a tela. Só o tenant limita — dado pessoal não cruza
         // corporações.
         tenantId: user.tenantId,
+        deletedAt: null,
         title: { contains: term, mode: 'insensitive' },
       },
       select: {
@@ -220,14 +221,17 @@ export class SearchService {
     const rows = await this.prisma.task.findMany({
       where: {
         tenantId: user.tenantId,
-        // Acesso ao módulo não dá acesso a página: a tarefa precisa ser de
-        // que a pessoa é responsável numa página de que é membro.
-        ...(isAdmin
-          ? {}
-          : {
-              assigneeId: user.userId,
-              page: { members: { some: { userId: user.userId } } },
-            }),
+        // Item excluído não aparece na busca, nem o que está em página ou
+        // coluna excluída.
+        deletedAt: null,
+        column: { deletedAt: null },
+        page: {
+          deletedAt: null,
+          // Acesso ao módulo não dá acesso a página: a tarefa precisa ser de
+          // que a pessoa é responsável numa página de que é membro.
+          ...(isAdmin ? {} : { members: { some: { userId: user.userId } } }),
+        },
+        ...(isAdmin ? {} : { assigneeId: user.userId }),
         title: { contains: term, mode: 'insensitive' },
       },
       select: {

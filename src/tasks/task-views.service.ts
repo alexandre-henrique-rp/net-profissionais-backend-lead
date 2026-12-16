@@ -88,7 +88,12 @@ export class TaskViewsService {
   ): Promise<{ id: string; pageId: string }> {
     const tarefa = isUuid(taskId)
       ? await this.prisma.task.findFirst({
-          where: { id: taskId, tenantId: user.tenantId },
+          where: {
+            id: taskId,
+            tenantId: user.tenantId,
+            deletedAt: null,
+            page: { deletedAt: null },
+          },
           select: { id: true, pageId: true },
         })
       : null;

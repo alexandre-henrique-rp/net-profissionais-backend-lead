@@ -251,6 +251,8 @@ model AgendaEvent {
   completedAt        DateTime?
   /// O cliente do lead recebe o lembrete por e-mail? Quem decide é o dono ou um Admin.
   notifyClient       Boolean        @default(true)
+  /// Excluído logicamente: some da agenda e volta pelo "Desfazer".
+  deletedAt          DateTime?
   createdAt          DateTime       @default(now())
   updatedAt          DateTime       @updatedAt
 
@@ -266,6 +268,7 @@ model AgendaEvent {
   @@index([tenantId, startsAt])
   @@index([ownerUserId, startsAt])
   @@index([tenantLeadId])
+  @@index([deletedAt])
   @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, name: "AgendaEvent_title_trgm_idx")
 }
 
@@ -644,6 +647,8 @@ model TaskPage {
   createdById String?   @db.Uuid
   position    Int       @default(0)
   archivedAt  DateTime?
+  /// Excluída logicamente: some das listas e volta pelo "Desfazer".
+  deletedAt   DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
@@ -655,6 +660,7 @@ model TaskPage {
   labels    TaskLabel[]
 
   @@index([tenantId, position])
+  @@index([deletedAt])
 }
 
 /// Membro de uma página de tarefas: só quem está aqui (ou um Admin) abre o quadro.
@@ -674,20 +680,23 @@ model TaskPageMember {
 /// Coluna (lista de tarefas) de uma página. Todos os membros podem criar,
 /// renomear, reordenar e excluir.
 model TaskColumn {
-  id        String   @id @default(uuid()) @db.Uuid
-  pageId    String   @db.Uuid
+  id        String    @id @default(uuid()) @db.Uuid
+  pageId    String    @db.Uuid
   name      String
-  position  Int      @default(0)
-  colorHex  String?  @db.VarChar(7)
+  position  Int       @default(0)
+  colorHex  String?   @db.VarChar(7)
   /// Coluna de "concluído": é o que faz a tarefa contar como feita na página.
-  isDone    Boolean  @default(false)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  isDone    Boolean   @default(false)
+  /// Excluída logicamente: some do quadro e volta pelo "Desfazer".
+  deletedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
 
   page  TaskPage @relation(fields: [pageId], references: [id], onDelete: Cascade)
   tasks Task[]
 
   @@index([pageId, position])
+  @@index([deletedAt])
 }
 
 /// Tarefa de uma página: o card do quadro.
@@ -708,6 +717,8 @@ model Task {
   /// Lead opcional ao qual a tarefa se refere.
   tenantLeadId String?      @db.Uuid
   completedAt  DateTime?
+  /// Excluída logicamente: some do quadro e volta pelo "Desfazer".
+  deletedAt    DateTime?
   createdAt    DateTime     @default(now())
   updatedAt    DateTime     @updatedAt
 
@@ -733,6 +744,7 @@ model Task {
   @@index([assigneeId])
   @@index([createdById])
   @@index([tenantLeadId])
+  @@index([deletedAt])
   @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, name: "Task_title_trgm_idx")
 }
 

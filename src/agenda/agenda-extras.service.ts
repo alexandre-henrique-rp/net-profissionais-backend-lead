@@ -143,7 +143,7 @@ export class AgendaExtrasService {
     eventId: string,
   ): Promise<AgendaEventDetailsResponse> {
     const evento = await this.prisma.agendaEvent.findFirst({
-      where: { id: eventId, tenantId: user.tenantId },
+      where: { id: eventId, tenantId: user.tenantId, deletedAt: null },
       select: {
         id: true,
         description: true,
@@ -489,7 +489,7 @@ export class AgendaExtrasService {
     eventId: string,
   ): Promise<LoadedAgendaEvent> {
     const evento = await this.prisma.agendaEvent.findFirst({
-      where: { id: eventId, tenantId },
+      where: { id: eventId, tenantId, deletedAt: null },
       select: {
         id: true,
         ownerUserId: true,

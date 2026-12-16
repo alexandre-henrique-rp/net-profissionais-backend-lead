@@ -97,11 +97,11 @@ export class TaskBoardService {
 
     const [colunas, tarefas] = await Promise.all([
       this.prisma.taskColumn.findMany({
-        where: { pageId },
+        where: { pageId, deletedAt: null },
         orderBy: [{ position: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
       }),
       this.prisma.task.findMany({
-        where: { pageId, tenantId: user.tenantId },
+        where: { pageId, tenantId: user.tenantId, deletedAt: null },
         orderBy: [{ position: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
         select: CARD_SELECT,
       }),
@@ -180,7 +180,7 @@ export class TaskBoardService {
 
     const coluna = isUuid(dto.column_id)
       ? await this.prisma.taskColumn.findFirst({
-          where: { id: dto.column_id, pageId },
+          where: { id: dto.column_id, pageId, deletedAt: null },
           select: { id: true, isDone: true },
         })
       : null;
@@ -194,7 +194,7 @@ export class TaskBoardService {
     }
 
     const { _max } = await this.prisma.task.aggregate({
-      where: { columnId: coluna.id },
+      where: { columnId: coluna.id, deletedAt: null },
       _max: { position: true },
     });
 
@@ -237,7 +237,12 @@ export class TaskBoardService {
   }> {
     const tarefa = isUuid(taskId)
       ? await this.prisma.task.findFirst({
-          where: { id: taskId, tenantId: user.tenantId },
+          where: {
+            id: taskId,
+            tenantId: user.tenantId,
+            deletedAt: null,
+            page: { deletedAt: null },
+          },
           select: { id: true, pageId: true, columnId: true, completedAt: true },
         })
       : null;
@@ -255,7 +260,7 @@ export class TaskBoardService {
     const destinoId = dto.column_id ?? tarefa.columnId;
     const destino = isUuid(destinoId)
       ? await this.prisma.taskColumn.findFirst({
-          where: { id: destinoId, pageId: tarefa.pageId },
+          where: { id: destinoId, pageId: tarefa.pageId, deletedAt: null },
           select: { id: true, isDone: true },
         })
       : null;
@@ -276,7 +281,7 @@ export class TaskBoardService {
 
     return this.prisma.$transaction(async (tx) => {
       const doDestino = await tx.task.findMany({
-        where: { columnId: destino.id },
+        where: { columnId: destino.id, deletedAt: null },
         orderBy: [{ position: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
         select: { id: true, position: true },
       });
@@ -310,7 +315,7 @@ export class TaskBoardService {
 
       if (origemId !== destino.id) {
         const daOrigem = await tx.task.findMany({
-          where: { columnId: origemId },
+          where: { columnId: origemId, deletedAt: null },
           orderBy: [{ position: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
           select: { id: true, position: true },
         });

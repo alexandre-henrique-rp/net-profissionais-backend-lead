@@ -74,9 +74,10 @@ export class TaskPagesService {
     const paginas = await this.prisma.taskPage.findMany({
       where:
         user.operationalRole === 'ADMIN'
-          ? { tenantId: user.tenantId }
+          ? { tenantId: user.tenantId, deletedAt: null }
           : {
               tenantId: user.tenantId,
+              deletedAt: null,
               members: { some: { userId: user.userId } },
             },
       orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
@@ -94,7 +95,7 @@ export class TaskPagesService {
     this.assertAdmin(user);
 
     const { _max } = await this.prisma.taskPage.aggregate({
-      where: { tenantId: user.tenantId },
+      where: { tenantId: user.tenantId, deletedAt: null },
       _max: { position: true },
     });
 
@@ -139,7 +140,9 @@ export class TaskPagesService {
   /**
    * `DELETE /tasks/pages/:id` — o Administrador exclui a página.
    *
-   * As colunas, tarefas, membros e etiquetas vão junto (cascade do modelo).
+   * A exclusão é lógica: a página some do menu e das leituras, e o
+   * "Desfazer" devolve o quadro inteiro. Colunas, tarefas, membros e
+   * etiquetas continuam no banco, escondidos pelo filtro da página.
    */
   async remove(
     user: AuthUser,
@@ -148,9 +151,38 @@ export class TaskPagesService {
     this.assertAdmin(user);
     await this.findPage(id, user.tenantId);
 
-    await this.prisma.taskPage.delete({ where: { id } });
+    await this.prisma.taskPage.update({
+      where: { id },
+      data: { deletedAt: new Date() },
+    });
 
     return { deleted: true, id };
+  }
+
+  /** `POST /tasks/pages/:id/restore` — desfaz a exclusão da página. */
+  async restore(user: AuthUser, id: string): Promise<TaskPageResponse> {
+    this.assertAdmin(user);
+
+    const pagina = await this.prisma.taskPage.findFirst({
+      where: { id, tenantId: user.tenantId, deletedAt: { not: null } },
+      select: { id: true },
+    });
+
+    if (!pagina) {
+      throw new BusinessException(
+        404,
+        TASK_ERROR_CODES.pageNotFound,
+        'Página de tarefas não encontrada nesta corporação.',
+      );
+    }
+
+    const restaurada = await this.prisma.taskPage.update({
+      where: { id },
+      data: { deletedAt: null },
+      select: PAGINA_SELECT,
+    });
+
+    return toPageResponse(restaurada);
   }
 
   /** `GET /tasks/pages/:id/members` — membro ou Administrador. */
@@ -246,7 +278,7 @@ export class TaskPagesService {
 
   private async findPage(id: string, tenantId: string) {
     const pagina = await this.prisma.taskPage.findFirst({
-      where: { id, tenantId },
+      where: { id, tenantId, deletedAt: null },
       select: { id: true, name: true, description: true },
     });
 

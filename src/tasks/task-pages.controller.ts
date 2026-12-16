@@ -86,6 +86,21 @@ export class TaskPagesController {
     return this.pages.remove(user, id);
   }
 
+  @Post(':id/restore')
+  @HttpCode(200)
+  @Roles('ADMIN')
+  @ApiOperation({
+    summary: 'Desfaz a exclusão de uma página de tarefas (Administrador)',
+    description:
+      'A página volta ao menu com as colunas, tarefas, membros e etiquetas que ela tinha.',
+  })
+  @ApiResponse({ status: 200, description: 'Página restaurada.' })
+  @ApiResponse({ status: 403, description: 'Somente o Administrador.' })
+  @ApiResponse({ status: 404, description: '`TASK_PAGE_NOT_FOUND`.' })
+  restore(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.pages.restore(user, id);
+  }
+
   @Get(':id/members')
   @ApiOperation({ summary: 'Membros de uma página de tarefas' })
   @ApiResponse({ status: 200, description: 'Lista de membros.' })

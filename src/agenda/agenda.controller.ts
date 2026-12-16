@@ -151,6 +151,21 @@ export class AgendaController {
     return this.agenda.remove(user, id);
   }
 
+  @Post(':id/restore')
+  @HttpCode(200)
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @ApiOperation({
+    summary: 'Desfaz a exclusão do evento (dono ou Administrador)',
+    description:
+      'O evento volta para a agenda com subtarefas, comentários, anexos e preferências de notificação.',
+  })
+  @ApiResponse({ status: 200, description: 'Evento restaurado.' })
+  @ApiResponse({ status: 403, description: 'O evento é de outra pessoa.' })
+  @ApiResponse({ status: 404, description: '`EVENT_NOT_FOUND`.' })
+  restore(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.agenda.restore(user, id);
+  }
+
   @Get(':id/details')
   @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
   @ApiOperation({

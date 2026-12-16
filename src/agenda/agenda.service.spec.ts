@@ -409,6 +409,62 @@ describe('AgendaService', () => {
       expect(prisma.agendaEvent.update).toHaveBeenCalled();
     });
 
+    it('a exclusão é lógica e a listagem filtra o evento excluído @spec:AC-423', async () => {
+      const removido = await service.remove(vendedor, EVENTO_ID);
+
+      expect(removido).toEqual({ deleted: true, id: EVENTO_ID });
+      expect(prisma.agendaEvent.update).toHaveBeenCalledWith({
+        where: { id: EVENTO_ID },
+        data: { deletedAt: expect.any(Date) },
+      });
+      expect(prisma.agendaEvent.delete).not.toHaveBeenCalled();
+      expect(realtime.emit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'agenda.changed',
+          payload: { id: EVENTO_ID, deleted: true },
+        }),
+      );
+
+      await service.list(vendedor, {});
+
+      const listagem = prisma.agendaEvent.findMany.mock.calls.at(-1)?.[0] as {
+        where: Record<string, unknown>;
+      };
+
+      expect(listagem.where).toMatchObject({
+        tenantId: TENANT_ID,
+        deletedAt: null,
+      });
+    });
+
+    it('restaurar devolve o evento para a agenda @spec:AC-424', async () => {
+      const restaurado = await service.restore(vendedor, EVENTO_ID);
+
+      expect(prisma.agendaEvent.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: EVENTO_ID },
+          data: { deletedAt: null },
+        }),
+      );
+      expect(restaurado.id).toBe(EVENTO_ID);
+      expect(realtime.emit).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'agenda.changed' }),
+      );
+    });
+
+    it('só o dono ou o Administrador restaura o evento @spec:AC-426', async () => {
+      prisma.agendaEvent.findFirst.mockResolvedValue(
+        evento({ ownerUserId: OUTRO_USUARIO_ID }),
+      );
+
+      const erro = await catchBusinessError(
+        service.restore(vendedor, EVENTO_ID),
+      );
+
+      expect(erro.getStatus()).toBe(403);
+      expect(erro.code).toBe('FORBIDDEN');
+    });
+
     it('sincroniza participantes na edição mantendo dono sem forçar admins @spec:AC-297', async () => {
       await service.update(vendedor, EVENTO_ID, {
         participant_ids: [PARTICIPANT_ID],

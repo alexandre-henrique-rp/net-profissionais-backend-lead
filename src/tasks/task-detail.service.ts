@@ -198,21 +198,28 @@ export class TaskDetailService {
     taskId: string,
   ): Promise<{ deleted: true; id: string }> {
     const tarefa = await this.loadTask(user, taskId);
+    this.assertCanDelete(user, tarefa);
 
-    if (
-      user.operationalRole !== 'ADMIN' &&
-      tarefa.createdById !== user.userId
-    ) {
-      throw new BusinessException(
-        403,
-        TASK_ERROR_CODES.forbidden,
-        'Só quem criou a tarefa ou o Administrador pode excluí-la.',
-      );
-    }
-
-    await this.prisma.task.delete({ where: { id: tarefa.id } });
+    // Exclusão lógica: o item some das leituras e o "Desfazer" devolve tudo.
+    await this.prisma.task.update({
+      where: { id: tarefa.id },
+      data: { deletedAt: new Date() },
+    });
 
     return { deleted: true, id: tarefa.id };
+  }
+
+  /** `POST /tasks/:id/restore` — desfaz a exclusão; a mesma permissão. */
+  async restore(user: AuthUser, taskId: string): Promise<TaskDetail> {
+    const tarefa = await this.loadDeletedTask(user, taskId);
+    this.assertCanDelete(user, tarefa);
+
+    await this.prisma.task.update({
+      where: { id: tarefa.id },
+      data: { deletedAt: null },
+    });
+
+    return this.get(user, taskId);
   }
 
   /** `POST /tasks/:id/participants` — idempotente. */
@@ -331,7 +338,12 @@ export class TaskDetailService {
   ): Promise<TarefaDetalhe> {
     const tarefa = isUuid(taskId)
       ? await this.prisma.task.findFirst({
-          where: { id: taskId, tenantId: user.tenantId },
+          where: {
+            id: taskId,
+            tenantId: user.tenantId,
+            deletedAt: null,
+            page: { deletedAt: null },
+          },
           select: DETAIL_SELECT,
         })
       : null;
@@ -347,6 +359,49 @@ export class TaskDetailService {
     await this.pages.assertCanReadPage(user, tarefa.pageId);
 
     return tarefa;
+  }
+
+  /** Tarefa já excluída — só o "Desfazer" chega aqui. */
+  private async loadDeletedTask(
+    user: AuthUser,
+    taskId: string,
+  ): Promise<TarefaDetalhe> {
+    const tarefa = isUuid(taskId)
+      ? await this.prisma.task.findFirst({
+          where: {
+            id: taskId,
+            tenantId: user.tenantId,
+            deletedAt: { not: null },
+          },
+          select: DETAIL_SELECT,
+        })
+      : null;
+
+    if (!tarefa) {
+      throw new BusinessException(
+        404,
+        TASK_ERROR_CODES.taskNotFound,
+        'Tarefa não encontrada nesta corporação.',
+      );
+    }
+
+    await this.pages.assertCanReadPage(user, tarefa.pageId);
+
+    return tarefa;
+  }
+
+  /** Excluir e restaurar são de quem criou a tarefa ou do Administrador. */
+  private assertCanDelete(user: AuthUser, tarefa: TarefaDetalhe): void {
+    if (
+      user.operationalRole !== 'ADMIN' &&
+      tarefa.createdById !== user.userId
+    ) {
+      throw new BusinessException(
+        403,
+        TASK_ERROR_CODES.forbidden,
+        'Só quem criou a tarefa ou o Administrador pode excluí-la.',
+      );
+    }
   }
 
   private async participants(

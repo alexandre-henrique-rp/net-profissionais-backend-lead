@@ -211,6 +211,21 @@ describe('TaskBoardService', () => {
       expect(prisma.taskSubtask.groupBy).toHaveBeenCalledTimes(2);
       expect(prisma.taskComment.groupBy).toHaveBeenCalledTimes(1);
     });
+
+    it('o quadro não mostra coluna nem tarefa excluída @spec:AC-425', async () => {
+      await service.board(membro, PAGE_ID);
+
+      expect(prisma.taskColumn.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { pageId: PAGE_ID, deletedAt: null },
+        }),
+      );
+      expect(prisma.task.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { pageId: PAGE_ID, tenantId: TENANT_ID, deletedAt: null },
+        }),
+      );
+    });
   });
 
   describe('criação rápida', () => {

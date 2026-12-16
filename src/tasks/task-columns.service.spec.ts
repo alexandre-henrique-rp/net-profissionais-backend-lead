@@ -283,11 +283,12 @@ describe('TaskColumnsService', () => {
   });
 
   describe('exclusão', () => {
-    it('exclui coluna vazia direto @spec:AC-375', async () => {
+    it('exclui coluna vazia direto, carimbando a exclusão lógica @spec:AC-375', async () => {
       const resultado = await service.remove(membro, COLUNA_ID);
 
-      expect(tx.taskColumn.delete).toHaveBeenCalledWith({
+      expect(tx.taskColumn.update).toHaveBeenCalledWith({
         where: { id: COLUNA_ID },
+        data: { deletedAt: expect.any(Date) },
       });
       expect(resultado).toEqual({
         deleted: true,
@@ -328,8 +329,9 @@ describe('TaskColumnsService', () => {
           completedAt: expect.any(Date),
         },
       });
-      expect(tx.taskColumn.delete).toHaveBeenCalledWith({
+      expect(tx.taskColumn.update).toHaveBeenCalledWith({
         where: { id: COLUNA_ID },
+        data: { deletedAt: expect.any(Date) },
       });
       expect(resultado).toEqual({
         deleted: true,
@@ -352,6 +354,24 @@ describe('TaskColumnsService', () => {
       expect(inexistente.code).toBe('TASK_COLUMN_NOT_FOUND');
       expect(mesmaColuna.getStatus()).toBe(422);
       expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('conta só as tarefas não excluídas e restaura a coluna @spec:AC-426', async () => {
+      prisma.task.count.mockResolvedValue(0);
+
+      await service.remove(membro, COLUNA_ID);
+
+      expect(prisma.task.count).toHaveBeenCalledWith({
+        where: { columnId: COLUNA_ID, deletedAt: null },
+      });
+
+      const restaurada = await service.restore(membro, COLUNA_ID);
+
+      expect(tx.taskColumn.update).toHaveBeenCalledWith({
+        where: { id: COLUNA_ID },
+        data: { deletedAt: null },
+      });
+      expect(restaurada.id).toBe(COLUNA_ID);
     });
   });
 });

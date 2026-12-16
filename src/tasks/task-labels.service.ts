@@ -116,7 +116,10 @@ export class TaskLabelsService {
   private async findLabel(user: AuthUser, labelId: string): Promise<Etiqueta> {
     const etiqueta = isUuid(labelId)
       ? await this.prisma.taskLabel.findFirst({
-          where: { id: labelId, page: { tenantId: user.tenantId } },
+          where: {
+            id: labelId,
+            page: { tenantId: user.tenantId, deletedAt: null },
+          },
           select: LABEL_SELECT,
         })
       : null;

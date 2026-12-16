@@ -367,8 +367,9 @@ describe('TaskDetailService', () => {
       const criado = await service.remove(membro, TAREFA_ID);
 
       expect(criado).toEqual({ deleted: true, id: TAREFA_ID });
-      expect(prisma.task.delete).toHaveBeenCalledWith({
+      expect(prisma.task.update).toHaveBeenCalledWith({
         where: { id: TAREFA_ID },
+        data: { deletedAt: expect.any(Date) },
       });
 
       prisma.task.findFirst.mockResolvedValue(
@@ -383,6 +384,61 @@ describe('TaskDetailService', () => {
       const peloAdmin = await service.remove(admin, TAREFA_ID);
 
       expect(peloAdmin.deleted).toBe(true);
+    });
+
+    it('a exclusão é lógica e a leitura passa a filtrar o item excluído @spec:AC-423', async () => {
+      await service.remove(membro, TAREFA_ID);
+
+      const leitura = prisma.task.findFirst.mock.calls.at(-1)?.[0] as {
+        where: Record<string, unknown>;
+      };
+
+      expect(leitura.where).toMatchObject({
+        id: TAREFA_ID,
+        tenantId: TENANT_ID,
+        deletedAt: null,
+        page: { deletedAt: null },
+      });
+
+      // Item excluído não abre: responde como se nunca tivesse existido.
+      prisma.task.findFirst.mockResolvedValue(null);
+
+      const erro = await catchBusinessError(service.get(membro, TAREFA_ID));
+
+      expect(erro.getStatus()).toBe(404);
+      expect(erro.code).toBe('TASK_NOT_FOUND');
+    });
+
+    it('restaurar devolve a tarefa com subtarefas, comentários e etiquetas @spec:AC-424', async () => {
+      const restaurada = await service.restore(membro, TAREFA_ID);
+
+      expect(prisma.task.update).toHaveBeenCalledWith({
+        where: { id: TAREFA_ID },
+        data: { deletedAt: null },
+      });
+      expect(restaurada.id).toBe(TAREFA_ID);
+      expect(restaurada.subtasks).toHaveLength(3);
+      expect(restaurada.labels).toEqual([
+        { id: LABEL_ID, name: 'Urgente', color_hex: '#ef4444' },
+      ]);
+      expect(restaurada.participants).toEqual([
+        { id: OUTRO_MEMBRO_ID, name: 'Carlos Dias' },
+      ]);
+    });
+
+    it('só quem pode excluir restaura a tarefa @spec:AC-426', async () => {
+      prisma.task.findFirst.mockResolvedValue(
+        tarefa({ createdById: OUTRO_MEMBRO_ID }),
+      );
+
+      const erro = await catchBusinessError(service.restore(membro, TAREFA_ID));
+
+      expect(erro.getStatus()).toBe(403);
+      expect(erro.code).toBe('FORBIDDEN');
+
+      const peloAdmin = await service.restore(admin, TAREFA_ID);
+
+      expect(peloAdmin.id).toBe(TAREFA_ID);
     });
   });
 

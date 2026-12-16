@@ -121,7 +121,13 @@ export class TaskRemindersService {
    */
   async scan(agora: Date = new Date()): Promise<TaskReminderScanResult> {
     const pendentes = await this.prisma.taskReminder.findMany({
-      where: { remindAt: { lte: agora }, sentAt: null },
+      where: {
+        remindAt: { lte: agora },
+        sentAt: null,
+        // Tarefa excluída não avisa: o lembrete fica pendente para o caso de
+        // o "Desfazer" devolver a tarefa.
+        task: { deletedAt: null, page: { deletedAt: null } },
+      },
       select: {
         id: true,
         tenantId: true,
@@ -208,7 +214,12 @@ export class TaskRemindersService {
   ): Promise<{ id: string; pageId: string }> {
     const tarefa = isUuid(taskId)
       ? await this.prisma.task.findFirst({
-          where: { id: taskId, tenantId: user.tenantId },
+          where: {
+            id: taskId,
+            tenantId: user.tenantId,
+            deletedAt: null,
+            page: { deletedAt: null },
+          },
           select: { id: true, pageId: true },
         })
       : null;
