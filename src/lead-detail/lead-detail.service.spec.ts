@@ -62,6 +62,12 @@ const administrador: AuthUser = {
   operationalRole: 'ADMIN',
 };
 
+const captador: AuthUser = {
+  ...vendedor,
+  sessionId: 'sess-captador',
+  operationalRole: 'CAPTADOR',
+};
+
 /** `TenantLead` com todas as relações que o `include` da gaveta carrega. */
 function linhaDoLead(overrides: Record<string, unknown> = {}): LeadDetailRow {
   return {
@@ -445,6 +451,18 @@ describe('LeadDetailService', () => {
       );
     });
 
+    it('responde 403 FORBIDDEN quando o CAPTADOR abre lead de outra pessoa @spec:AC-421', async () => {
+      prisma.tenantLead.findFirst.mockResolvedValue(
+        linhaDoLead({ assignedUserId: OUTRO_USUARIO_ID }),
+      );
+
+      await expectBusinessError(
+        service.getDetail(TENANT_LEAD_ID, captador),
+        403,
+        'FORBIDDEN',
+      );
+    });
+
     it('permite que o Administrador leia lead de qualquer vendedor do tenant', async () => {
       prisma.tenantLead.findFirst.mockResolvedValue(
         linhaDoLead({ assignedUserId: OUTRO_USUARIO_ID }),
@@ -617,6 +635,24 @@ describe('LeadDetailService', () => {
 
       expect(prisma.$transaction).not.toHaveBeenCalled();
     });
+
+    it('responde 403 FORBIDDEN quando o CAPTADOR registra nota em lead de outra pessoa @spec:AC-421', async () => {
+      prisma.tenantLead.findFirst.mockResolvedValue(
+        linhaDoLead({ assignedUserId: OUTRO_USUARIO_ID }),
+      );
+      const dto = plainToInstance(CreateTimelineNoteDto, {
+        type: 'note',
+        content: 'Tentativa indevida.',
+      });
+
+      await expectBusinessError(
+        service.createTimelineNote(TENANT_LEAD_ID, captador, dto),
+        403,
+        'FORBIDDEN',
+      );
+
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
   });
 
   it('congela o nome do autor na nota, para sobreviver à exclusão @spec:AC-253', async () => {
@@ -699,6 +735,22 @@ describe('LeadDetailService', () => {
       await expectBusinessError(
         service.updateTimelineNote(TENANT_LEAD_ID, NOTA_ID, vendedor, {
           content: 'Não é minha nota',
+        }),
+        403,
+        'FORBIDDEN',
+      );
+
+      expect(prisma.leadTimelineNote.update).not.toHaveBeenCalled();
+    });
+
+    it('responde 403 FORBIDDEN quando o CAPTADOR edita anotação de lead de outra pessoa @spec:AC-421', async () => {
+      prisma.tenantLead.findFirst.mockResolvedValue(
+        linhaDoLead({ assignedUserId: OUTRO_USUARIO_ID }),
+      );
+
+      await expectBusinessError(
+        service.updateTimelineNote(TENANT_LEAD_ID, NOTA_ID, captador, {
+          content: 'Não é meu lead',
         }),
         403,
         'FORBIDDEN',

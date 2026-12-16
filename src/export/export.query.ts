@@ -153,14 +153,15 @@ function buildSearchConditions(
 }
 
 /**
- * Visibilidade da exportação — a mesma da listagem:
+ * Visibilidade da exportação — a mesma da listagem e da busca:
  *
- * - **VENDEDOR** exporta apenas a própria carteira, mesmo pedindo `all`;
- * - **ADMIN/CAPTADOR** exportam o tenant, mas podem recortar com `me`;
- * - `all` (ou ausente) não filtra responsável.
+ * - **VENDEDOR** e **CAPTADOR** exportam apenas a própria carteira, mesmo
+ *   pedindo `all` ou o id de outra pessoa;
+ * - **ADMIN** exporta o tenant e pode recortar com `me` ou com um vendedor;
+ * - `all` (ou ausente) não filtra responsável para o Administrador.
  */
 function resolveAssignedUser(user: AuthUser, value?: string): string | null {
-  if (user.operationalRole === 'VENDEDOR') {
+  if (user.operationalRole !== 'ADMIN') {
     return user.userId;
   }
 

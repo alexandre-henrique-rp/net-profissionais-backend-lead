@@ -522,9 +522,13 @@ export class LeadDetailService {
     );
   }
 
-  /** Vendedor só abre a ficha da própria carteira; Admin e Captador, do tenant. */
+  /**
+   * Quem não é administrador só abre a ficha da própria carteira — o mesmo
+   * escopo do funil e da busca. Sem isso, a ficha seria a porta lateral para
+   * o que a tela esconde.
+   */
   private assertCanRead(user: AuthUser, assignedUserId: string | null): void {
-    if (user.operationalRole === 'VENDEDOR' && assignedUserId !== user.userId) {
+    if (user.operationalRole !== 'ADMIN' && assignedUserId !== user.userId) {
       throw new BusinessException(
         403,
         LEAD_DETAIL_ERROR_CODES.forbidden,
