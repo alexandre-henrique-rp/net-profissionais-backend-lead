@@ -154,9 +154,10 @@ export class TaskPagesService {
   /**
    * `DELETE /tasks/pages/:id` — o Administrador exclui a página.
    *
-   * A exclusão é lógica: a página some do menu e das leituras, e o
-   * "Desfazer" devolve o quadro inteiro. Colunas, tarefas, membros e
-   * etiquetas continuam no banco, escondidos pelo filtro da página.
+   * A exclusão é lógica: marca a página, as colunas e as tarefas ativas com o
+   * mesmo carimbo `deletedAt` na mesma transação. Assim a página some do menu
+   * e das leituras, suas tarefas saem de todas as consultas e o "Desfazer"
+   * devolve exatamente o conjunto excluído junto com a página.
    */
   async remove(
     user: AuthUser,
@@ -165,9 +166,23 @@ export class TaskPagesService {
     this.assertAdmin(user);
     await this.findPage(id, user.tenantId);
 
-    await this.prisma.taskPage.update({
-      where: { id },
-      data: { deletedAt: new Date() },
+    const deletedAt = new Date();
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.task.updateMany({
+        where: { pageId: id, tenantId: user.tenantId, deletedAt: null },
+        data: { deletedAt },
+      });
+
+      await tx.taskColumn.updateMany({
+        where: { pageId: id, deletedAt: null },
+        data: { deletedAt },
+      });
+
+      await tx.taskPage.update({
+        where: { id },
+        data: { deletedAt },
+      });
     });
 
     this.emitPagesChanged(user.tenantId, {
@@ -185,10 +200,10 @@ export class TaskPagesService {
 
     const pagina = await this.prisma.taskPage.findFirst({
       where: { id, tenantId: user.tenantId, deletedAt: { not: null } },
-      select: { id: true },
+      select: { id: true, deletedAt: true },
     });
 
-    if (!pagina) {
+    if (!pagina || !pagina.deletedAt) {
       throw new BusinessException(
         404,
         TASK_ERROR_CODES.pageNotFound,
@@ -196,10 +211,26 @@ export class TaskPagesService {
       );
     }
 
-    const restaurada = await this.prisma.taskPage.update({
-      where: { id },
-      data: { deletedAt: null },
-      select: PAGINA_SELECT,
+    const excluidaEm = pagina.deletedAt;
+
+    const restaurada = await this.prisma.$transaction(async (tx) => {
+      const page = await tx.taskPage.update({
+        where: { id },
+        data: { deletedAt: null },
+        select: PAGINA_SELECT,
+      });
+
+      await tx.taskColumn.updateMany({
+        where: { pageId: id, deletedAt: excluidaEm },
+        data: { deletedAt: null },
+      });
+
+      await tx.task.updateMany({
+        where: { pageId: id, tenantId: user.tenantId, deletedAt: excluidaEm },
+        data: { deletedAt: null },
+      });
+
+      return page;
     });
 
     this.emitPagesChanged(user.tenantId, {

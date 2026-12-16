@@ -16,6 +16,7 @@ const NAO_MEMBRO_ID = '77777777-7777-4777-8777-777777777777';
 const PAGE_ID = '88888888-8888-4888-8888-888888888888';
 const PAGE_2_ID = '91919191-9191-4919-8919-919191919191';
 const PAGE_OUTRO_TENANT_ID = '92929292-9292-4929-8929-929292929292';
+const PAGE_DELETED_AT = new Date('2026-12-16T10:00:00.000Z');
 
 const admin: AuthUser = {
   userId: ADMIN_ID,
@@ -152,6 +153,12 @@ describe('TaskPagesService', () => {
       delete: ReturnType<typeof vi.fn>;
       aggregate: ReturnType<typeof vi.fn>;
     };
+    taskColumn: {
+      updateMany: ReturnType<typeof vi.fn>;
+    };
+    task: {
+      updateMany: ReturnType<typeof vi.fn>;
+    };
     taskPageMember: {
       findFirst: ReturnType<typeof vi.fn>;
       findMany: ReturnType<typeof vi.fn>;
@@ -212,7 +219,15 @@ describe('TaskPagesService', () => {
                 ],
         ),
         findFirst: vi.fn(
-          async ({ where }: { where: { id: string; tenantId: string } }) => {
+          async ({
+            where,
+          }: {
+            where: {
+              id: string;
+              tenantId: string;
+              deletedAt?: unknown;
+            };
+          }) => {
             const alvo =
               where.id === PAGE_OUTRO_TENANT_ID
                 ? pagina({
@@ -221,7 +236,17 @@ describe('TaskPagesService', () => {
                   })
                 : pagina({ id: where.id });
 
-            return alvo.tenantId === where.tenantId ? { id: alvo.id } : null;
+            if (alvo.tenantId !== where.tenantId) {
+              return null;
+            }
+
+            return {
+              id: alvo.id,
+              deletedAt:
+                typeof where.deletedAt === 'object' && where.deletedAt !== null
+                  ? PAGE_DELETED_AT
+                  : null,
+            };
           },
         ),
         create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
@@ -241,6 +266,12 @@ describe('TaskPagesService', () => {
         ),
         delete: vi.fn(async () => ({})),
         aggregate: vi.fn(async () => ({ _max: { position: 2 } })),
+      },
+      taskColumn: {
+        updateMany: vi.fn(async () => ({ count: 3 })),
+      },
+      task: {
+        updateMany: vi.fn(async () => ({ count: 2 })),
       },
       taskPageMember: {
         findFirst: vi.fn(
@@ -302,10 +333,29 @@ describe('TaskPagesService', () => {
 
       const removida = await service.remove(admin, PAGE_ID);
 
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(prisma.task.updateMany).toHaveBeenCalledWith({
+        where: { pageId: PAGE_ID, tenantId: TENANT_ID, deletedAt: null },
+        data: { deletedAt: expect.any(Date) },
+      });
+      expect(prisma.taskColumn.updateMany).toHaveBeenCalledWith({
+        where: { pageId: PAGE_ID, deletedAt: null },
+        data: { deletedAt: expect.any(Date) },
+      });
       expect(prisma.taskPage.update).toHaveBeenCalledWith({
         where: { id: PAGE_ID },
         data: { deletedAt: expect.any(Date) },
       });
+
+      const taskDeletedAt = prisma.task.updateMany.mock.calls[0][0].data
+        .deletedAt as Date;
+      const columnDeletedAt = prisma.taskColumn.updateMany.mock.calls[0][0].data
+        .deletedAt as Date;
+      const pageDeletedAt = prisma.taskPage.update.mock.calls.at(-1)?.[0].data
+        .deletedAt as Date;
+
+      expect(taskDeletedAt).toBe(pageDeletedAt);
+      expect(columnDeletedAt).toBe(pageDeletedAt);
       expect(removida).toEqual({ deleted: true, id: PAGE_ID });
     });
 
@@ -325,6 +375,8 @@ describe('TaskPagesService', () => {
       expect(prisma.taskPage.create).not.toHaveBeenCalled();
       expect(prisma.taskPage.update).not.toHaveBeenCalled();
       expect(prisma.taskPage.delete).not.toHaveBeenCalled();
+      expect(prisma.taskColumn.updateMany).not.toHaveBeenCalled();
+      expect(prisma.task.updateMany).not.toHaveBeenCalled();
     });
 
     it('mostra ao Admin todas as páginas e à pessoa só as de que é membro @spec:AC-367', async () => {
@@ -496,12 +548,25 @@ describe('TaskPagesService', () => {
     it('página excluída volta no restaurar, com colunas, tarefas e etiquetas @spec:AC-424', async () => {
       const restaurada = await service.restore(admin, PAGE_ID);
 
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
       expect(prisma.taskPage.update).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: PAGE_ID },
           data: { deletedAt: null },
         }),
       );
+      expect(prisma.taskColumn.updateMany).toHaveBeenCalledWith({
+        where: { pageId: PAGE_ID, deletedAt: PAGE_DELETED_AT },
+        data: { deletedAt: null },
+      });
+      expect(prisma.task.updateMany).toHaveBeenCalledWith({
+        where: {
+          pageId: PAGE_ID,
+          tenantId: TENANT_ID,
+          deletedAt: PAGE_DELETED_AT,
+        },
+        data: { deletedAt: null },
+      });
       expect(restaurada.id).toBe(PAGE_ID);
     });
 
