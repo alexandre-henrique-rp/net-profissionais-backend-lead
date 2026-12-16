@@ -117,15 +117,15 @@ export class TaskPagesController {
   @Roles('ADMIN')
   @ApiOperation({
     summary: 'Adiciona membros à página (Administrador)',
-    description: 'Idempotente: repetir não duplica nem erra.',
+    description:
+      'Idempotente: repetir não duplica nem erra. Concede automaticamente acesso ao módulo Tarefas para colaboradores ativos que ainda não o têm.',
   })
   @ApiResponse({ status: 201, description: 'Membros adicionados.' })
   @ApiResponse({ status: 403, description: 'Somente o Administrador.' })
   @ApiResponse({ status: 404, description: '`TASK_PAGE_NOT_FOUND`.' })
   @ApiResponse({
     status: 422,
-    description:
-      '`INVALID_USERS` — pessoa inativa, de outra corporação ou sem acesso ao módulo.',
+    description: '`INVALID_USERS` — pessoa inativa ou de outra corporação.',
   })
   addMembers(
     @Param('id') id: string,

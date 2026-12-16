@@ -141,7 +141,9 @@ describe('TaskPagesService', () => {
     taskAccess: {
       findFirst: ReturnType<typeof vi.fn>;
       findMany: ReturnType<typeof vi.fn>;
+      createMany: ReturnType<typeof vi.fn>;
     };
+    $transaction: ReturnType<typeof vi.fn>;
     taskPage: {
       findMany: ReturnType<typeof vi.fn>;
       findFirst: ReturnType<typeof vi.fn>;
@@ -189,7 +191,11 @@ describe('TaskPagesService', () => {
               .filter((userId) => COM_ACESSO.includes(userId))
               .map((userId) => ({ userId })),
         ),
+        createMany: vi.fn(async () => ({ count: 1 })),
       },
+      $transaction: vi.fn(
+        async (fn: (tx: typeof prisma) => Promise<unknown>) => fn(prisma),
+      ),
       taskPage: {
         // Com filtro de membro, devolve só a página de que a pessoa participa.
         findMany: vi.fn(
@@ -376,6 +382,16 @@ describe('TaskPagesService', () => {
         user_ids: [VENDEDOR_ID],
       });
 
+      expect(prisma.taskAccess.createMany).toHaveBeenCalledWith({
+        data: [
+          {
+            tenantId: TENANT_ID,
+            userId: VENDEDOR_ID,
+            grantedById: ADMIN_ID,
+          },
+        ],
+        skipDuplicates: true,
+      });
       expect(prisma.taskPageMember.createMany).toHaveBeenCalledWith({
         data: [{ pageId: PAGE_ID, userId: VENDEDOR_ID }],
         skipDuplicates: true,
@@ -404,10 +420,41 @@ describe('TaskPagesService', () => {
       });
     });
 
-    it('recusa membro sem acesso ao módulo, inativo ou de outra corporação @spec:AC-369', async () => {
-      const semAcessoErro = await catchBusinessError(
-        service.addMembers(admin, PAGE_ID, { user_ids: [SEM_ACESSO_ID] }),
-      );
+    it('libera acesso ao módulo automaticamente para colaborador ativo sem acesso prévio @spec:AC-369', async () => {
+      await service.addMembers(admin, PAGE_ID, {
+        user_ids: [SEM_ACESSO_ID, ADMIN_ID],
+      });
+
+      expect(prisma.taskAccess.createMany).toHaveBeenCalledWith({
+        data: [
+          {
+            tenantId: TENANT_ID,
+            userId: SEM_ACESSO_ID,
+            grantedById: ADMIN_ID,
+          },
+        ],
+        skipDuplicates: true,
+      });
+      expect(prisma.taskPageMember.createMany).toHaveBeenCalledWith({
+        data: [
+          { pageId: PAGE_ID, userId: SEM_ACESSO_ID },
+          { pageId: PAGE_ID, userId: ADMIN_ID },
+        ],
+        skipDuplicates: true,
+      });
+    });
+
+    it('não grava acesso redundante ao adicionar apenas Administrador @spec:AC-369', async () => {
+      await service.addMembers(admin, PAGE_ID, { user_ids: [ADMIN_ID] });
+
+      expect(prisma.taskAccess.createMany).not.toHaveBeenCalled();
+      expect(prisma.taskPageMember.createMany).toHaveBeenCalledWith({
+        data: [{ pageId: PAGE_ID, userId: ADMIN_ID }],
+        skipDuplicates: true,
+      });
+    });
+
+    it('recusa membro inativo ou de outra corporação @spec:AC-369', async () => {
       const inativoErro = await catchBusinessError(
         service.addMembers(admin, PAGE_ID, { user_ids: [INATIVO_ID] }),
       );
@@ -415,14 +462,15 @@ describe('TaskPagesService', () => {
         service.addMembers(admin, PAGE_ID, { user_ids: [DE_OUTRO_TENANT_ID] }),
       );
 
-      expect(semAcessoErro.getStatus()).toBe(422);
-      expect(semAcessoErro.code).toBe('INVALID_USERS');
-      expect(semAcessoErro.details).toEqual({ user_ids: [SEM_ACESSO_ID] });
       expect(inativoErro.getStatus()).toBe(422);
+      expect(inativoErro.code).toBe('INVALID_USERS');
+      expect(inativoErro.details).toEqual({ user_ids: [INATIVO_ID] });
       expect(outroTenantErro.getStatus()).toBe(422);
+      expect(outroTenantErro.code).toBe('INVALID_USERS');
       expect(outroTenantErro.details).toEqual({
         user_ids: [DE_OUTRO_TENANT_ID],
       });
+      expect(prisma.taskAccess.createMany).not.toHaveBeenCalled();
       expect(prisma.taskPageMember.createMany).not.toHaveBeenCalled();
     });
 

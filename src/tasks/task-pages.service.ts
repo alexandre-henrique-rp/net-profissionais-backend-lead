@@ -239,7 +239,9 @@ export class TaskPagesService {
   /**
    * `POST /tasks/pages/:id/members` — o Administrador escolhe quem entra.
    *
-   * Idempotente (`skipDuplicates`): repetir não duplica nem erra.
+   * Idempotente (`skipDuplicates`): repetir não duplica nem erra. Quem é
+   * colaborador ativo e ainda não tem acesso ao módulo Tarefas recebe o
+   * acesso na mesma transação (Admin já tem acesso implícito).
    */
   async addMembers(
     user: AuthUser,
@@ -248,18 +250,36 @@ export class TaskPagesService {
   ): Promise<TaskPageMemberResponse[]> {
     this.assertAdmin(user);
     await this.findPage(pageId, user.tenantId);
-    await this.assertEligibleMembers(user.tenantId, dto.user_ids);
 
-    await this.prisma.taskPageMember.createMany({
-      data: dto.user_ids.map((userId) => ({ pageId, userId })),
-      skipDuplicates: true,
+    const unicos = [...new Set(dto.user_ids)];
+    const elegiveis = await this.assertEligibleMembers(user.tenantId, unicos);
+    const paraLiberarAcesso = elegiveis
+      .filter((pessoa) => pessoa.operationalRole !== 'ADMIN')
+      .map((pessoa) => pessoa.id);
+
+    await this.prisma.$transaction(async (tx) => {
+      if (paraLiberarAcesso.length > 0) {
+        await tx.taskAccess.createMany({
+          data: paraLiberarAcesso.map((userId) => ({
+            tenantId: user.tenantId,
+            userId,
+            grantedById: user.userId,
+          })),
+          skipDuplicates: true,
+        });
+      }
+
+      await tx.taskPageMember.createMany({
+        data: unicos.map((userId) => ({ pageId, userId })),
+        skipDuplicates: true,
+      });
     });
 
     this.emitPagesChanged(user.tenantId, {
       scope: 'members',
       action: 'added',
       page_id: pageId,
-      user_ids: dto.user_ids,
+      user_ids: unicos,
     });
 
     return this.members(pageId);
@@ -356,47 +376,38 @@ export class TaskPagesService {
   }
 
   /**
-   * Só entra como membro quem é pessoa ativa da corporação **e** já tem acesso
-   * ao módulo (ou é Administrador). Sem isso sobraria membro que não consegue
-   * abrir a página, e o Admin não teria retorno do porquê.
+   * Só entra como membro quem é pessoa ativa da corporação. Quem ainda não
+   * tinha acesso ao módulo Tarefas passa a receber automaticamente em
+   * `addMembers`, então o vínculo de módulo deixa de ser pré-requisito aqui.
    */
   private async assertEligibleMembers(
     tenantId: string,
     userIds: string[],
-  ): Promise<void> {
+  ): Promise<{ id: string; status: string; operationalRole: string }[]> {
     const unicos = [...new Set(userIds)];
-    const [usuarios, acessos] = await Promise.all([
-      this.prisma.user.findMany({
-        where: { tenantId, id: { in: unicos } },
-        select: { id: true, status: true, operationalRole: true },
-      }),
-      this.prisma.taskAccess.findMany({
-        where: { tenantId, userId: { in: unicos } },
-        select: { userId: true },
-      }),
-    ]);
+    const usuarios = await this.prisma.user.findMany({
+      where: { tenantId, id: { in: unicos } },
+      select: { id: true, status: true, operationalRole: true },
+    });
 
     const porId = new Map(usuarios.map((usuario) => [usuario.id, usuario]));
-    const comAcesso = new Set(acessos.map((acesso) => acesso.userId));
 
     const invalidos = unicos.filter((id) => {
       const usuario = porId.get(id);
 
-      if (!usuario || usuario.status !== 'ACTIVE') {
-        return true;
-      }
-
-      return usuario.operationalRole !== 'ADMIN' && !comAcesso.has(id);
+      return !usuario || usuario.status !== 'ACTIVE';
     });
 
     if (invalidos.length > 0) {
       throw new BusinessException(
         422,
         TASK_ERROR_CODES.invalidUsers,
-        'Só pessoas ativas desta corporação, com acesso ao módulo Tarefas, podem ser membros.',
+        'Só pessoas ativas desta corporação podem ser membros.',
         { user_ids: invalidos },
       );
     }
+
+    return unicos.map((id) => porId.get(id)!);
   }
 
   private assertAdmin(user: AuthUser): void {
