@@ -14,6 +14,8 @@ import { TaskColumnsService } from './task-columns.service.js';
 import { TaskCommentsController } from './task-comments.controller.js';
 import { TaskCommentsService } from './task-comments.service.js';
 import { TaskDetailService } from './task-detail.service.js';
+import { TaskImportController } from './task-import.controller.js';
+import { TaskImportService } from './task-import.service.js';
 import { TaskLabelsController } from './task-labels.controller.js';
 import { TaskLabelsService } from './task-labels.service.js';
 import { TaskPagesController } from './task-pages.controller.js';
@@ -53,6 +55,7 @@ import { TaskViewsService } from './task-views.service.js';
   controllers: [
     TaskAccessController,
     TaskPagesController,
+    TaskImportController,
     TaskColumnsController,
     TaskBoardController,
     TaskLabelsController,
@@ -66,6 +69,7 @@ import { TaskViewsService } from './task-views.service.js';
   providers: [
     TaskAccessService,
     TaskPagesService,
+    TaskImportService,
     TaskColumnsService,
     TaskBoardService,
     TaskDetailService,

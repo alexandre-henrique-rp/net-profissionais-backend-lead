@@ -45,4 +45,8 @@ export const TASK_ERROR_CODES = {
   attachmentTypeNotAllowed: 'ATTACHMENT_TYPE_NOT_ALLOWED',
   /** A tarefa atingiu o limite máximo de arquivos anexados. */
   attachmentLimitReached: 'ATTACHMENT_LIMIT_REACHED',
+  /** O CSV enviado não tem as colunas obrigatórias ou não é legível. */
+  importInvalidCsv: 'IMPORT_INVALID_CSV',
+  /** O CSV ultrapassa o limite de 5 MB ou de linhas por importação. */
+  importTooLarge: 'IMPORT_TOO_LARGE',
 } as const;
