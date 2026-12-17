@@ -91,7 +91,7 @@ async function catchBusinessError(
 }
 
 describe('extractDocumentPreviewText', () => {
-  it('extrai prévia de TXT e CSV e marca truncamento quando ultrapassa o limite de linhas', () => {
+  it('@spec:AC-463 extrai prévia de TXT e CSV e marca truncamento quando ultrapassa o limite de linhas', () => {
     const linhas = Array.from({ length: 60 }, (_, i) => `Linha ${i + 1}`);
     const txt = extractDocumentPreviewText(
       'notas.txt',
@@ -116,7 +116,7 @@ describe('extractDocumentPreviewText', () => {
     });
   });
 
-  it('extrai texto da primeira página de arquivos DOCX e ODT em memória e devolve null para PDF ou ZIP inválido', () => {
+  it('@spec:AC-463 extrai texto da primeira página de arquivos DOCX e ODT em memória e devolve null para PDF ou ZIP inválido', () => {
     const docxBuffer = createSingleEntryZip(
       'word/document.xml',
       '<w:document><w:body><w:p><w:r><w:t>Proposta Comercial &amp; Contrato</w:t></w:r></w:p><w:p><w:r><w:t>Valor mensal: R$ 700,00</w:t></w:r></w:p></w:body></w:document>',
@@ -238,7 +238,7 @@ describe('TaskAttachmentsService', () => {
     );
   });
 
-  it('lista, envia arquivo sanitizando o nome, devolve binário e prévia textual', async () => {
+  it('@spec:AC-460 lista, envia arquivo sanitizando o nome, devolve binário e prévia textual', async () => {
     const lista = await service.list(creator, TASK_ID);
     expect(lista).toHaveLength(1);
     expect(lista[0].file_name).toBe('contrato.pdf');
@@ -268,7 +268,7 @@ describe('TaskAttachmentsService', () => {
     });
   });
 
-  it('valida arquivo vazio, tamanho > 10 MB, tipo não permitido e limite de 20 anexos', async () => {
+  it('@spec:AC-461 valida arquivo vazio, tamanho > 10 MB, tipo não permitido e limite de 20 anexos', async () => {
     const vazio = await catchBusinessError(
       service.upload(creator, TASK_ID, undefined),
     );
@@ -306,7 +306,7 @@ describe('TaskAttachmentsService', () => {
     expect(limite.code).toBe(TASK_ERROR_CODES.attachmentLimitReached);
   });
 
-  it('só permite excluir ao autor, criador da tarefa ou Admin', async () => {
+  it('@spec:AC-462 só permite excluir ao autor, criador da tarefa ou Admin', async () => {
     const negado = await catchBusinessError(
       service.remove(otherMember, TASK_ID, ATTACHMENT_ID),
     );
