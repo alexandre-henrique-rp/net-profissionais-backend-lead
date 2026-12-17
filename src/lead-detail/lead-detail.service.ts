@@ -6,6 +6,7 @@ import {
   Prisma,
   TenantLeadStatus,
 } from '../generated/prisma/client.js';
+import { isWonDeal } from '../finance/won-stage.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { CreateTimelineNoteDto } from './dto/create-timeline-note.dto.js';
 import type {
@@ -55,7 +56,7 @@ export class LeadDetailService {
     user: AuthUser,
   ): Promise<LeadDetailResponse> {
     const row = await this.findDetail(tenantLeadId, user.tenantId);
-    this.assertCanRead(user, row.assignedUserId);
+    this.assertCanRead(user, row);
 
     return toLeadDetailResponse(row);
   }
@@ -76,7 +77,7 @@ export class LeadDetailService {
     dto: CreateTimelineNoteDto,
   ): Promise<TimelineNoteResponse> {
     const row = await this.findDetail(tenantLeadId, user.tenantId);
-    this.assertCanRead(user, row.assignedUserId);
+    this.assertCanRead(user, row);
 
     const title = dto.title?.trim() ?? '';
     const content = dto.content?.trim() ?? '';
@@ -146,7 +147,7 @@ export class LeadDetailService {
     dto: UpdateTimelineNoteDto,
   ): Promise<TimelineNoteResponse> {
     const row = await this.findDetail(tenantLeadId, user.tenantId);
-    this.assertCanRead(user, row.assignedUserId);
+    this.assertCanRead(user, row);
 
     // Id que nem é UUID não pode existir: responde 404 em vez de deixar o
     // Prisma estourar a conversão e virar 500.
@@ -526,9 +527,19 @@ export class LeadDetailService {
    * Quem não é administrador só abre a ficha da própria carteira — o mesmo
    * escopo do funil e da busca. Sem isso, a ficha seria a porta lateral para
    * o que a tela esconde.
+   *
+   * O Financeiro lê qualquer negócio **ganho** do tenant (ADR-011); fora de
+   * ganho o lead responde 404, como se não existisse para ele.
    */
-  private assertCanRead(user: AuthUser, assignedUserId: string | null): void {
-    if (user.operationalRole !== 'ADMIN' && assignedUserId !== user.userId) {
+  private assertCanRead(user: AuthUser, row: LeadDetailRow): void {
+    if (user.operationalRole === 'FINANCEIRO') {
+      if (!isWonDeal(row)) throw this.leadNotFound();
+      return;
+    }
+    if (
+      user.operationalRole !== 'ADMIN' &&
+      row.assignedUserId !== user.userId
+    ) {
       throw new BusinessException(
         403,
         LEAD_DETAIL_ERROR_CODES.forbidden,

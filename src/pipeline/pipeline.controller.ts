@@ -70,7 +70,7 @@ export class PipelineController {
   }
 
   @Put(':id/commercial-terms')
-  @Roles('ADMIN', 'VENDEDOR')
+  @Roles('ADMIN', 'VENDEDOR', 'FINANCEIRO')
   @ApiOperation({
     summary: 'Atualiza os termos comerciais do card',
     description:

@@ -30,7 +30,7 @@ const UUID_V4 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 describe('seed de homologação (E2E)', () => {
-  it('@spec:AC-172 cria a corporação isolada com as sete etapas e os três perfis', () => {
+  it('@spec:AC-172 cria a corporação isolada com as sete etapas e os quatro perfis', () => {
     const data = scenario();
 
     expect(data.tenant.id).toBe(E2E_TENANT_ID);
@@ -42,7 +42,9 @@ describe('seed de homologação (E2E)', () => {
     expect(data.stages.filter((stage) => stage.isLostStage)).toHaveLength(1);
 
     const roles = new Set(data.users.map((user) => user.operationalRole));
-    expect(roles).toEqual(new Set(['ADMIN', 'CAPTADOR', 'VENDEDOR']));
+    expect(roles).toEqual(
+      new Set(['ADMIN', 'CAPTADOR', 'VENDEDOR', 'FINANCEIRO']),
+    );
 
     // Um único administrador: é o cenário do 422 LAST_ADMIN.
     expect(
@@ -70,6 +72,37 @@ describe('seed de homologação (E2E)', () => {
     ).toBe(true);
   });
 
+  it('@spec:AC-491 cria a conta Financeiro ativa e grava a data do ganho só no card ganho', () => {
+    const data = scenario();
+    const finance = data.users.filter(
+      (user) => user.operationalRole === 'FINANCEIRO',
+    );
+    expect(finance).toHaveLength(1);
+    expect(finance[0]).toMatchObject({
+      id: e2eId('user:financeiro'),
+      email: 'financeiro@e2e.netprofissional.test',
+      role: 'USUARIO',
+      status: 'ACTIVE',
+      inviteToken: null,
+    });
+    const won = data.opportunities.filter(
+      (opportunity) => opportunity.stageCode === '6_fechado_ganho',
+    );
+    expect(won.length).toBeGreaterThan(0);
+    expect(won.every((opportunity) => opportunity.wonAt instanceof Date)).toBe(
+      true,
+    );
+    expect(
+      won.every(
+        (opportunity) => (opportunity.wonAt?.getTime() ?? 0) < NOW.getTime(),
+      ),
+    ).toBe(true);
+    expect(
+      data.opportunities
+        .filter((opportunity) => opportunity.stageCode !== '6_fechado_ganho')
+        .every((opportunity) => opportunity.wonAt === null),
+    ).toBe(true);
+  });
   it('@spec:AC-173 o Pool nasce com leads disponíveis que exercitam os filtros', () => {
     const data = scenario();
     const pool = data.opportunities.filter(

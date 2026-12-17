@@ -43,7 +43,7 @@ export class LeadDetailController {
   constructor(private readonly leadDetail: LeadDetailService) {}
 
   @Get(':id')
-  @Roles('ADMIN', 'CAPTADOR', 'VENDEDOR')
+  @Roles('ADMIN', 'CAPTADOR', 'VENDEDOR', 'FINANCEIRO')
   @ApiOperation({
     summary: 'Ficha completa do lead (3 abas da gaveta)',
     description:
@@ -98,7 +98,7 @@ export class LeadDetailController {
 
   @Post(':id/timeline-notes')
   @HttpCode(201)
-  @Roles('ADMIN', 'CAPTADOR', 'VENDEDOR')
+  @Roles('ADMIN', 'CAPTADOR', 'VENDEDOR', 'FINANCEIRO')
   @ApiOperation({
     summary: 'Registra uma nota/interação na linha do tempo',
     description:
@@ -125,7 +125,7 @@ export class LeadDetailController {
   }
 
   @Patch(':id/timeline-notes/:noteId')
-  @Roles('ADMIN', 'VENDEDOR')
+  @Roles('ADMIN', 'VENDEDOR', 'FINANCEIRO')
   @ApiOperation({
     summary: 'Edita o texto de uma anotação da linha do tempo',
     description:

@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import type { AuthUser } from '../common/auth/auth.types.js';
 import { escapeLikeTerm } from '../common/text/ilike.js';
+import { wonDealConditions } from '../finance/won-stage.js';
 import type { Prisma } from '../generated/prisma/client.js';
+import { POOL_STATUSES } from '../leads/leads.constants.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
   SEARCH_GROUP_LIMIT,
@@ -96,6 +98,24 @@ export class SearchService {
     return cortarNoTeto({ leads, agenda, tarefas });
   }
 
+  /**
+   * Escopo de leads por papel: o Administrador vê a corporação inteira; o
+   * Financeiro vê o Pool e os negócios ganhos do tenant (ADR-011); os demais
+   * só encontram a própria carteira.
+   */
+  private leadScope(
+    user: AuthUser,
+    isAdmin: boolean,
+  ): Prisma.TenantLeadWhereInput {
+    if (isAdmin) return {};
+    if (user.operationalRole === 'FINANCEIRO') {
+      return {
+        OR: [{ status: { in: POOL_STATUSES } }, wonDealConditions()],
+      };
+    }
+    return { assignedUserId: user.userId };
+  }
+
   private async searchLeads(
     user: AuthUser,
     term: string,
@@ -142,8 +162,7 @@ export class SearchService {
     const rows = await this.prisma.tenantLead.findMany({
       where: {
         tenantId: user.tenantId,
-        // Quem não é administrador só encontra a própria carteira.
-        ...(isAdmin ? {} : { assignedUserId: user.userId }),
+        ...this.leadScope(user, isAdmin),
         lead: { is: { OR: conditions } },
       },
       select: {

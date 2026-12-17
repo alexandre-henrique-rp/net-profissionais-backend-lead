@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { NotificationsModule } from '../notifications/notifications.module.js';
 import { RealtimeModule } from '../realtime/realtime.module.js';
 import { PipelineRealtimeBridge } from '../realtime/pipeline-realtime.bridge.js';
 import { StagesModule } from '../stages/stages.module.js';
@@ -14,7 +15,7 @@ import { PipelineService } from './pipeline.service.js';
  * serviço do funil — e sem trocar o barramento por uma segunda instância.
  */
 @Module({
-  imports: [StagesModule, RealtimeModule],
+  imports: [StagesModule, RealtimeModule, NotificationsModule],
   controllers: [PipelineController],
   providers: [PipelineService, PipelineEventsService, PipelineRealtimeBridge],
   exports: [PipelineService, PipelineEventsService],

@@ -28,7 +28,7 @@ export class RealtimeController {
   constructor(private readonly realtime: RealtimeEventsService) {}
 
   @Get('events')
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({
     summary: 'Fluxo de eventos em tempo real (SSE)',
     description:

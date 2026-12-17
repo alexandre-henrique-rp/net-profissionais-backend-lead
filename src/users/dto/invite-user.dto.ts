@@ -31,7 +31,8 @@ export class InviteUserDto {
     example: 'VENDEDOR',
   })
   @IsEnum(OperationalRole, {
-    message: 'O papel operacional deve ser ADMIN, CAPTADOR ou VENDEDOR.',
+    message:
+      'O papel operacional deve ser ADMIN, CAPTADOR, VENDEDOR ou FINANCEIRO.',
   })
   operational_role!: OperationalRole;
 

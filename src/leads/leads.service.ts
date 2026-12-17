@@ -235,6 +235,14 @@ export class LeadsService {
         'Captadores não podem atribuir leads à própria carteira.',
       );
     }
+    // O Financeiro cadastra no Pool, mas não assume lead (ASM-171).
+    if (dto.assign_to_me === true && operationalRole === 'FINANCEIRO') {
+      throw new BusinessException(
+        403,
+        'FORBIDDEN',
+        'O Financeiro não assume leads: cadastre sem atribuir à própria carteira.',
+      );
+    }
 
     const cnpj = dto.person_type === 'PJ' ? normalizeDocument(dto.cnpj) : null;
     const cpf = dto.person_type === 'PF' ? normalizeDocument(dto.cpf) : null;

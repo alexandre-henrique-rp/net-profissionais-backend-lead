@@ -37,7 +37,7 @@ export class NotificationsController {
   constructor(private readonly notifications: NotificationsService) {}
 
   @Get()
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({
     summary: 'Notificações da pessoa',
     description:
@@ -49,7 +49,7 @@ export class NotificationsController {
   }
 
   @Get('unread-count')
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({ summary: 'Quantidade de notificações não lidas' })
   @ApiResponse({ status: 200, description: 'Contador de não lidas.' })
   unreadCount(@CurrentUser() user: AuthUser) {
@@ -75,7 +75,7 @@ export class NotificationsController {
 
   @Post(':id/read')
   @HttpCode(200)
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({ summary: 'Marca uma notificação como lida' })
   @ApiResponse({ status: 200, description: 'Notificação lida.' })
   @ApiResponse({ status: 404, description: 'A notificação não é da pessoa.' })
@@ -85,7 +85,7 @@ export class NotificationsController {
 
   @Post('read-all')
   @HttpCode(200)
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({ summary: 'Marca todas as notificações como lidas' })
   @ApiResponse({ status: 200, description: 'Quantidade marcada.' })
   markAllRead(@CurrentUser() user: AuthUser) {
@@ -106,7 +106,7 @@ export class LeadTasksController {
   constructor(private readonly notifications: NotificationsService) {}
 
   @Get(':id/tasks')
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({
     summary: 'Alertas do vendedor sobre o lead',
     description:
@@ -118,7 +118,7 @@ export class LeadTasksController {
   }
 
   @Post(':id/tasks')
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({
     summary: 'Cria um alerta sobre o lead',
     description:
@@ -135,7 +135,7 @@ export class LeadTasksController {
   }
 
   @Patch(':id/tasks/:taskId')
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({ summary: 'Conclui (ou reabre) um alerta do lead' })
   @ApiResponse({ status: 200, description: 'Alerta atualizado.' })
   @ApiResponse({ status: 403, description: 'O alerta é de outra pessoa.' })

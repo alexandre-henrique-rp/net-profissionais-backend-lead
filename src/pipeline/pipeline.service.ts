@@ -1,8 +1,14 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { digitsOrNull } from '../common/text/digits.js';
 import { escapeLikeTerm } from '../common/text/ilike.js';
+import { leadDisplayName } from '../common/text/lead-name.js';
 import type { AuthUser } from '../common/auth/auth.types.js';
 import { BusinessException } from '../common/errors/business.exception.js';
+import { isWonDeal, isWonStage } from '../finance/won-stage.js';
+import {
+  NOTIFICATION_TYPES,
+  NotificationsService,
+} from '../notifications/notifications.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { TenantLeadStatus, type Prisma } from '../generated/prisma/client.js';
 import type { CommercialTermsDto } from './dto/commercial-terms.dto.js';
@@ -267,10 +273,13 @@ function orderByFor(
  */
 @Injectable()
 export class PipelineService {
+  private readonly logger = new Logger(PipelineService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly events: PipelineEventsService,
     private readonly stages: StagesService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /** `GET /leads/pipeline` — funil agrupado nas etapas, com somatórios. */
@@ -475,6 +484,15 @@ export class PipelineService {
         ? TenantLeadStatus.CLAIMED
         : TenantLeadStatus.AVAILABLE;
     }
+    // Data do ganho (ADR-011, ASM-179): só muda ao entrar ou sair de Ganho;
+    // ganho → ganho não regrava. As parcelas ficam guardadas ao sair.
+    const wasWon = isWonStage(current.stage);
+    const willBeWon = isWonStage(target);
+    if (willBeWon && !wasWon) {
+      data.wonAt = new Date();
+    } else if (wasWon && !willBeWon) {
+      data.wonAt = null;
+    }
 
     const content =
       target.isLostStage && lossCode
@@ -498,7 +516,9 @@ export class PipelineService {
       stageId: target.id,
       movedBy: user.userId,
     });
-
+    if (willBeWon && !wasWon) {
+      await this.notifyFinanceTeam(user, tenantLeadId, updated);
+    }
     return toPipelineCard(updated, Date.now());
   }
 
@@ -510,6 +530,11 @@ export class PipelineService {
   ): Promise<PipelineCard> {
     const current = await this.findTenantLead(tenantLeadId, user.tenantId);
     this.assertCanActOnLead(user, current.assignedUserId);
+    // O Financeiro só ajusta os termos de negócio ganho (ADR-011): fora de
+    // ganho o lead responde como inexistente para ele.
+    if (user.operationalRole === 'FINANCEIRO' && !isWonDeal(current)) {
+      throw this.leadNotFound();
+    }
 
     // A especificação do modal usa `close_probability_percentage`; o contrato
     // da API usa `close_probability`. Os dois apontam para o mesmo campo.
@@ -576,18 +601,23 @@ export class PipelineService {
     const lossCode = this.requireLossReason(dto.loss_reason_code);
     const notes = dto.loss_reason_notes ?? dto.additional_notes ?? null;
     const lostStage = await this.findLostStage(user.tenantId);
+    const data: Prisma.TenantLeadUncheckedUpdateManyInput = {
+      stageId: lostStage.id,
+      status: TenantLeadStatus.LOST,
+      lossReasonCode: lossCode,
+      lossReasonNotes: notes,
+      version: { increment: 1 },
+    };
+    // Saiu de Ganho (ASM-179): a data do ganho é apagada; as parcelas ficam.
+    if (isWonStage(current.stage)) {
+      data.wonAt = null;
+    }
 
     const updated = await this.writeWithTimeline({
       user,
       tenantLeadId,
       version: resolveVersion(dto),
-      data: {
-        stageId: lostStage.id,
-        status: TenantLeadStatus.LOST,
-        lossReasonCode: lossCode,
-        lossReasonNotes: notes,
-        version: { increment: 1 },
-      },
+      data,
       title: `Etapa alterada para ${lostStage.name}`,
       content: `Motivo da perda: ${lossReasonLabel(lossCode)}${
         notes ? ` — ${notes}` : ''
@@ -714,15 +744,61 @@ export class PipelineService {
     return { AND: conditions };
   }
 
+  /**
+   * Avisa cada Financeiro ativo do tenant que um negócio entrou em Ganho
+   * (ADR-011, ASM-177). O `create` já publica no tempo real e no push.
+   *
+   * O aviso é efeito colateral: uma falha aqui é logada e não desfaz a
+   * movimentação, que já foi gravada.
+   */
+  private async notifyFinanceTeam(
+    user: AuthUser,
+    tenantLeadId: string,
+    updated: PipelineRow,
+  ): Promise<void> {
+    try {
+      const financeiros = await this.prisma.user.findMany({
+        where: {
+          tenantId: user.tenantId,
+          operationalRole: 'FINANCEIRO',
+          status: 'ACTIVE',
+        },
+        select: { id: true },
+      });
+      const empresa = leadDisplayName(updated.lead) ?? 'Empresa sem nome';
+      for (const financeiro of financeiros) {
+        await this.notifications.create({
+          tenantId: user.tenantId,
+          userId: financeiro.id,
+          type: NOTIFICATION_TYPES.dealWon,
+          title: 'Negócio ganho para faturar',
+          body: `${empresa} foi fechado como ganho.`,
+          link: `/faturamento?deal=${tenantLeadId}`,
+        });
+      }
+    } catch (erro: unknown) {
+      this.logger.error(
+        `Falha ao avisar o Financeiro do negócio ganho ${tenantLeadId}: ${
+          erro instanceof Error ? erro.message : String(erro)
+        }`,
+      );
+    }
+  }
+
+  /** 404 `LEAD_NOT_FOUND` do funil. */
+  private leadNotFound(): BusinessException {
+    return new BusinessException(
+      404,
+      'LEAD_NOT_FOUND',
+      'Oportunidade não encontrada no funil desta corporação.',
+    );
+  }
+
   /** Card do tenant — 404 `LEAD_NOT_FOUND` quando não existe (ou é de outro). */
   private async findTenantLead(tenantLeadId: string, tenantId: string) {
     // Id fora do formato UUID estouraria no Postgres: responde como 404.
     if (!UUID_PATTERN.test(tenantLeadId)) {
-      throw new BusinessException(
-        404,
-        'LEAD_NOT_FOUND',
-        'Oportunidade não encontrada no funil desta corporação.',
-      );
+      throw this.leadNotFound();
     }
 
     const tenantLead = await this.prisma.tenantLead.findFirst({
@@ -731,11 +807,7 @@ export class PipelineService {
     });
 
     if (!tenantLead) {
-      throw new BusinessException(
-        404,
-        'LEAD_NOT_FOUND',
-        'Oportunidade não encontrada no funil desta corporação.',
-      );
+      throw this.leadNotFound();
     }
 
     return tenantLead;

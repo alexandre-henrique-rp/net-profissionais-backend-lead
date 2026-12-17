@@ -4,7 +4,8 @@ import type { Request } from 'express';
 export type AuthRole = 'ADMIN' | 'USUARIO';
 
 /** Papel operacional, que define dashboard e navegação (`OperationalRole`). */
-export type AuthOperationalRole = 'ADMIN' | 'CAPTADOR' | 'VENDEDOR';
+export type AuthOperationalRole =
+  'ADMIN' | 'CAPTADOR' | 'VENDEDOR' | 'FINANCEIRO';
 
 /**
  * Usuário autenticado anexado ao `request`.

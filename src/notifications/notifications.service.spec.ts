@@ -340,6 +340,76 @@ describe('NotificationsService', () => {
       expect(prisma.leadTask.update).not.toHaveBeenCalled();
     });
 
+    it('o Financeiro só lista, cria e conclui alertas de negócio ganho @spec:AC-475', async () => {
+      const financeiro: AuthUser = {
+        ...vendedor,
+        sessionId: 'sess-financeiro',
+        operationalRole: 'FINANCEIRO',
+      };
+      const ondeGanho = {
+        id: LEAD_ID,
+        tenantId: TENANT_ID,
+        wonAt: { not: null },
+        status: { not: 'LOST' },
+        stage: {
+          isLostStage: false,
+          OR: [
+            { ownerId: null, code: '6_fechado_ganho' },
+            { ownerId: { not: null }, canonicalCode: '6_fechado_ganho' },
+          ],
+        },
+      };
+
+      // Lead fora de ganho: as três operações respondem 404.
+      prisma.tenantLead.findFirst.mockResolvedValue(null);
+      for (const operacao of [
+        () => service.listTasks(financeiro, LEAD_ID),
+        () =>
+          service.createTask(financeiro, LEAD_ID, {
+            title: 'Cobrar NF',
+            due_at: '2026-11-30T12:00:00.000Z',
+          }),
+        () => service.completeTask(financeiro, LEAD_ID, TAREFA_ID),
+      ]) {
+        const erro = await operacao().then(
+          () => null,
+          (thrown: unknown) => thrown,
+        );
+        expect(erro).toBeInstanceOf(BusinessException);
+        expect((erro as BusinessException).getStatus()).toBe(404);
+        expect((erro as BusinessException).code).toBe('LEAD_NOT_FOUND');
+      }
+      expect(prisma.leadTask.findMany).not.toHaveBeenCalled();
+      expect(prisma.leadTask.create).not.toHaveBeenCalled();
+      expect(prisma.leadTask.update).not.toHaveBeenCalled();
+      for (const [args] of prisma.tenantLead.findFirst.mock.calls) {
+        expect(args).toEqual({ where: ondeGanho, select: { id: true } });
+      }
+
+      // Negócio ganho: as três operações funcionam.
+      prisma.tenantLead.findFirst.mockResolvedValue({ id: LEAD_ID });
+      await service.listTasks(financeiro, LEAD_ID);
+      await service.createTask(financeiro, LEAD_ID, {
+        title: 'Cobrar NF',
+        due_at: '2026-11-30T12:00:00.000Z',
+      });
+      await service.completeTask(financeiro, LEAD_ID, TAREFA_ID);
+      expect(prisma.leadTask.findMany).toHaveBeenCalledTimes(1);
+      expect(prisma.leadTask.create).toHaveBeenCalledTimes(1);
+      expect(prisma.leadTask.update).toHaveBeenCalledTimes(1);
+
+      // Os outros papéis seguem com o `where` de antes.
+      prisma.tenantLead.findFirst.mockClear();
+      await service.createTask(vendedor, LEAD_ID, {
+        title: 'Enviar proposta',
+        due_at: '2026-11-30T12:00:00.000Z',
+      });
+      expect(prisma.tenantLead.findFirst).toHaveBeenCalledWith({
+        where: { id: LEAD_ID, tenantId: TENANT_ID },
+        select: { id: true },
+      });
+    });
+
     it('conclui o próprio alerta @spec:AC-271', async () => {
       const concluida = await service.completeTask(
         vendedor,

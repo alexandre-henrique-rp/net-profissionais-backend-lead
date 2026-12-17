@@ -146,19 +146,26 @@ function paginate(lines: readonly string[]): string[][] {
   return pages;
 }
 
-/**
- * Monta o PDF e devolve o `Buffer` completo.
- *
- * Estrutura dos objetos: `1 Catalog`, `2 Pages`, e para cada página um par
- * `Page`/`Contents`; o objeto de fonte vem por último e é compartilhado.
- */
+/** Monta o PDF do relatório de leads e devolve o `Buffer` completo. */
 export function buildLeadsPdf(
   rows: readonly ExportLeadRow[],
   options: PdfOptions,
 ): Buffer {
   const title = options.title ?? `Relatório de Leads — ${formatDay(options.generatedAt)}`;
   const lines = rows.map((row, index) => formatLeadLine(row, index + 1));
-  const pages = paginate(lines);
+
+  return buildTextPdf(title, lines);
+}
+
+/**
+ * Monta um relatório textual (título + uma linha por item) e devolve o
+ * `Buffer` completo. Cada linha é cortada na margem.
+ *
+ * Estrutura dos objetos: `1 Catalog`, `2 Pages`, e para cada página um par
+ * `Page`/`Contents`; o objeto de fonte vem por último e é compartilhado.
+ */
+export function buildTextPdf(title: string, lines: readonly string[]): Buffer {
+  const pages = paginate(lines.map((line) => clip(line)));
 
   const pageObjectIds = pages.map((_, index) => 3 + index * 2);
   const contentObjectIds = pages.map((_, index) => 4 + index * 2);

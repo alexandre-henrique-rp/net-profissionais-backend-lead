@@ -60,7 +60,8 @@ export const E2E_STAGES = [
 export type E2eStageCode = (typeof E2E_STAGES)[number]['code'];
 
 export type E2eUserRole = 'ADMIN' | 'USUARIO';
-export type E2eOperationalRole = 'ADMIN' | 'CAPTADOR' | 'VENDEDOR';
+export type E2eOperationalRole =
+  'ADMIN' | 'CAPTADOR' | 'VENDEDOR' | 'FINANCEIRO';
 export type E2eUserStatus = 'ACTIVE' | 'PENDING' | 'BLOCKED';
 export type E2ePersonType = 'PJ' | 'PF';
 export type E2eSector =
@@ -104,6 +105,14 @@ export const E2E_ACCOUNTS = {
     name: 'Mariana Costa',
     role: 'USUARIO',
     operationalRole: 'CAPTADOR',
+    status: 'ACTIVE',
+  },
+  financeiro: {
+    slug: 'financeiro',
+    email: `financeiro@${E2E_DOMAIN}`,
+    name: 'Ana Vieira',
+    role: 'USUARIO',
+    operationalRole: 'FINANCEIRO',
     status: 'ACTIVE',
   },
   pendente: {
@@ -217,6 +226,8 @@ export interface E2eOpportunity {
   lossReasonNotes: string | null;
   lastContactAt: Date | null;
   claimedAt: Date | null;
+  /** Data do ganho: só o card na etapa de ganho tem (perfil Financeiro). */
+  wonAt: Date | null;
   version: number;
   notes: E2eNote[];
 }
@@ -925,6 +936,7 @@ function buildOpportunity(spec: LeadSpec, now: Date): E2eOpportunity {
       spec.status === 'AVAILABLE'
         ? null
         : dayOffset(now, spec.status === 'RETURNED_TO_POOL' ? -3 : -1),
+    wonAt: spec.stage === '6_fechado_ganho' ? dayOffset(now, -1) : null,
     version: 1,
     notes,
   };

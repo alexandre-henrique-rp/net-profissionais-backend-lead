@@ -33,7 +33,7 @@ export class PushController {
   constructor(private readonly push: PushService) {}
 
   @Get('vapid-public-key')
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({
     summary: 'Chave pública de assinatura e se o envio está ligado',
     description:
@@ -45,7 +45,7 @@ export class PushController {
   }
 
   @Post('subscriptions')
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({ summary: 'Registra (ou atualiza) este aparelho' })
   @ApiResponse({ status: 201, description: 'Aparelho registrado.' })
   subscribe(
@@ -57,7 +57,7 @@ export class PushController {
   }
 
   @Get('subscriptions')
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({
     summary: 'Aparelhos da pessoa, com a última entrega de cada um',
   })
@@ -68,7 +68,7 @@ export class PushController {
 
   @Delete('subscriptions/:id')
   @HttpCode(200)
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({ summary: 'Remove um aparelho da lista' })
   @ApiResponse({ status: 200, description: 'Aparelho removido.' })
   @ApiResponse({ status: 404, description: 'O aparelho não é da pessoa.' })
@@ -78,7 +78,7 @@ export class PushController {
 
   @Post('test')
   @HttpCode(200)
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({
     summary: 'Envia um aviso de teste e devolve o resultado por aparelho',
     description:

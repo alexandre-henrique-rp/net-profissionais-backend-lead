@@ -224,6 +224,7 @@ export async function applyE2eScenario(
       lossReasonNotes: opportunity.lossReasonNotes,
       lastContactAt: opportunity.lastContactAt,
       claimedAt: opportunity.claimedAt,
+      wonAt: opportunity.wonAt,
       version: opportunity.version,
     })),
   });

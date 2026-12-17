@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   CompanySize,
+  InvoiceStatus,
   LeadSpecialDateType,
   LeadTemperature,
   LeadTimelineNoteType,
@@ -77,6 +78,11 @@ const MODELOS_MVP = [
   'TaskLabel',
   'TaskLabelLink',
   'TaskAttachment',
+  // Perfil Financeiro (ADR-011) — parcelas, metas e pagamento de comissão.
+  'DealInvoice',
+  'SalesGoal',
+  'TeamSalesGoal',
+  'CommissionPayout',
 ];
 
 /** As 12 tabelas do módulo Tarefas, na ordem em que a migration as cria. */
@@ -95,6 +101,18 @@ const MODELOS_TAREFAS = [
   'TaskLabelLink',
   'TaskAttachment',
 ];
+
+/** SQL de uma migration, pela pasta. */
+const migrationDaPasta = (pasta: string): string =>
+  readFileSync(`${migrationsDir}/${pasta}/migration.sql`, 'utf-8');
+
+/** O SQL sem as linhas de comentário (`-- …`) e sem linhas vazias. */
+const semComentarios = (sql: string): string =>
+  sql
+    .split('\n')
+    .map((linha) => linha.trim())
+    .filter((linha) => linha !== '' && !linha.startsWith('--'))
+    .join('\n');
 
 const blocoDoSchema = (nome: string): string => {
   const inicio = schema.indexOf(`model ${nome} {`);
@@ -118,6 +136,7 @@ describe('schema Prisma do MVP', () => {
       ADMIN: 'ADMIN',
       CAPTADOR: 'CAPTADOR',
       VENDEDOR: 'VENDEDOR',
+      FINANCEIRO: 'FINANCEIRO',
     });
     expect(UserStatus).toEqual({
       ACTIVE: 'ACTIVE',
@@ -423,5 +442,104 @@ describe('schema Prisma do MVP', () => {
     expect(anexo).toMatch(
       /user\s+User\?\s+@relation\(fields: \[userId\], references: \[id\], onDelete: SetNull\)/,
     );
+  });
+
+  it('prepara o banco para o perfil Financeiro nas 6 migrations @spec:AC-468', () => {
+    expect(OperationalRole).toHaveProperty('FINANCEIRO', 'FINANCEIRO');
+
+    // O valor novo do enum vai sozinho: o Postgres não usa o valor na mesma transação.
+    expect(
+      semComentarios(
+        migrationDaPasta('202612170001_operational_role_financeiro'),
+      ),
+    ).toBe(`ALTER TYPE "OperationalRole" ADD VALUE 'FINANCEIRO';`);
+
+    const wonAt = migrationDaPasta('202612170002_tenant_lead_won_at');
+    expect(blocoDoSchema('TenantLead')).toMatch(/wonAt\s+DateTime\?/);
+    expect(blocoDoSchema('TenantLead')).toMatch(
+      /@@index\(\[tenantId, wonAt\]\)/,
+    );
+    expect(wonAt).toContain(
+      'ALTER TABLE "TenantLead" ADD COLUMN     "wonAt" TIMESTAMP(3);',
+    );
+    expect(wonAt).toContain(
+      'CREATE INDEX "TenantLead_tenantId_wonAt_idx" ON "TenantLead"("tenantId", "wonAt");',
+    );
+    // Backfill (ASM-178): os leads já ganhos recebem `updatedAt` como data do ganho.
+    expect(wonAt).toMatch(
+      /UPDATE "TenantLead" AS tl SET "wonAt" = tl\."updatedAt"[\s\S]*'6_fechado_ganho'/,
+    );
+
+    expect(InvoiceStatus).toEqual({
+      EM_ABERTO: 'EM_ABERTO',
+      PAGA: 'PAGA',
+      CANCELADA: 'CANCELADA',
+    });
+    const parcela = blocoDoSchema('DealInvoice');
+    expect(parcela).toMatch(/@@index\(\[tenantLeadId, installment\]\)/);
+    expect(parcela).toMatch(/@@index\(\[tenantId, invoiceNumber\]\)/);
+    expect(parcela).toMatch(
+      /tenantLead\s+TenantLead\s+@relation\(fields: \[tenantLeadId\], references: \[id\], onDelete: Cascade\)/,
+    );
+    expect(migrationDaPasta('202612170003_deal_invoice')).toMatch(
+      /CREATE TABLE "DealInvoice"/,
+    );
+
+    expect(blocoDoSchema('Tenant')).toMatch(
+      /defaultCommissionRate\s+Decimal\s+@default\(0\) @db\.Decimal\(5, 2\)/,
+    );
+    expect(blocoDoSchema('User')).toMatch(
+      /commissionRate\s+Decimal\?\s+@db\.Decimal\(5, 2\)/,
+    );
+    const percentuais = migrationDaPasta('202612170004_commission_rates');
+    expect(percentuais).toContain(
+      '"defaultCommissionRate" DECIMAL(5,2) NOT NULL DEFAULT 0',
+    );
+    expect(percentuais).toContain('"commissionRate" DECIMAL(5,2)');
+
+    expect(blocoDoSchema('SalesGoal')).toMatch(
+      /@@unique\(\[tenantId, userId, month\]\)/,
+    );
+    expect(blocoDoSchema('TeamSalesGoal')).toMatch(
+      /@@unique\(\[tenantId, month\]\)/,
+    );
+    const metas = migrationDaPasta('202612170005_sales_goals');
+    expect(metas).toMatch(/CREATE TABLE "SalesGoal"/);
+    expect(metas).toMatch(/CREATE TABLE "TeamSalesGoal"/);
+
+    expect(blocoDoSchema('CommissionPayout')).toMatch(
+      /@@unique\(\[tenantId, userId, month\]\)/,
+    );
+    expect(migrationDaPasta('202612170006_commission_payout')).toMatch(
+      /CREATE UNIQUE INDEX "CommissionPayout_tenantId_userId_month_key"/,
+    );
+
+    // O arquivo gerado é a prova de que o cliente foi regenerado depois do schema.
+    for (const modelo of [
+      'DealInvoice',
+      'SalesGoal',
+      'TeamSalesGoal',
+      'CommissionPayout',
+    ]) {
+      expect(existsSync(`${modelosGeradosDir}/${modelo}.ts`)).toBe(true);
+    }
+  });
+
+  it('excluir o vendedor não apaga o pagamento de comissão nem as metas dele @spec:AC-492', () => {
+    for (const modelo of ['CommissionPayout', 'SalesGoal']) {
+      // Sem relação com User: nenhuma cascata parte da exclusão do usuário.
+      expect(blocoDoSchema(modelo)).not.toMatch(/\bUser\b\s+@relation/);
+    }
+    expect(blocoDoSchema('CommissionPayout')).toMatch(/userName\s+String\b/);
+    expect(blocoDoSchema('User')).not.toMatch(/CommissionPayout\[\]|SalesGoal\[\]/);
+
+    const metas = migrationDaPasta('202612170005_sales_goals');
+    const pagamento = migrationDaPasta('202612170006_commission_payout');
+    expect(metas).not.toContain('SalesGoal_userId_fkey');
+    expect(pagamento).not.toContain('CommissionPayout_userId_fkey');
+    expect(pagamento).toContain('"userName" TEXT NOT NULL');
+    // A exclusão da corporação continua levando tudo junto.
+    expect(metas).toContain('"SalesGoal_tenantId_fkey"');
+    expect(pagamento).toContain('"CommissionPayout_tenantId_fkey"');
   });
 });

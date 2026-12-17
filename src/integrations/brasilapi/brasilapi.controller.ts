@@ -28,7 +28,7 @@ export class BrasilApiController {
   constructor(private readonly brasilApi: BrasilApiService) {}
 
   @Get(':cnpj')
-  @Roles('ADMIN', 'CAPTADOR', 'VENDEDOR')
+  @Roles('ADMIN', 'CAPTADOR', 'VENDEDOR', 'FINANCEIRO')
   @ApiOperation({
     summary:
       'Consulta um CNPJ e devolve os dados para autopreencher o cadastro',

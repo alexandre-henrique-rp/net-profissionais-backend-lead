@@ -50,6 +50,7 @@ teste criou por webhook ou cadastro manual (capturados antes do reset).
 | Vendedor 1 | `vendedor1@e2e.netprofissional.test` | ACTIVE | funil completo (1 card por etapa) |
 | Vendedor 2 | `vendedor2@e2e.netprofissional.test` | ACTIVE | filtro por vendedor / card de outro dono |
 | Captador | `captador@e2e.netprofissional.test` | ACTIVE | captação, esteira, dashboard do captador |
+| Financeiro | `financeiro@e2e.netprofissional.test` | ACTIVE | negócios ganhos, faturamento, comissões |
 | Pendente | `pendente@e2e.netprofissional.test` | PENDING | ativação por convite (48 h) |
 | Bloqueado | `bloqueado@e2e.netprofissional.test` | BLOCKED | login recusado |
 

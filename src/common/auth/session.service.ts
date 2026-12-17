@@ -37,7 +37,12 @@ export interface SessionUser {
 }
 
 const AUTH_ROLES: readonly string[] = ['ADMIN', 'USUARIO'];
-const OPERATIONAL_ROLES: readonly string[] = ['ADMIN', 'CAPTADOR', 'VENDEDOR'];
+const OPERATIONAL_ROLES: readonly string[] = [
+  'ADMIN',
+  'CAPTADOR',
+  'VENDEDOR',
+  'FINANCEIRO',
+];
 
 function isAuthRole(value: unknown): value is AuthRole {
   return typeof value === 'string' && AUTH_ROLES.includes(value);

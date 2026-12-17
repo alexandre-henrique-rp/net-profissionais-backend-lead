@@ -24,6 +24,7 @@ import { LeadDetailModule } from './lead-detail/lead-detail.module.js';
 import { WebhookModule } from './webhook/webhook.module.js';
 import { CapturaLpModule } from './captura-lp/captura-lp.module.js';
 import { DashboardModule } from './dashboard/dashboard.module.js';
+import { FinanceModule } from './finance/finance.module.js';
 import { AisaModule } from './integrations/aisa/aisa.module.js';
 import { MailModule } from './mail/mail.module.js';
 import { JwtAuthGuard } from './common/auth/jwt-auth.guard.js';
@@ -78,6 +79,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     WebhookModule,
     CapturaLpModule,
     DashboardModule,
+    FinanceModule,
     AisaModule,
   ],
   controllers: [HealthController],

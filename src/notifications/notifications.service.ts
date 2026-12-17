@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { AuthUser } from '../common/auth/auth.types.js';
 import { BusinessException } from '../common/errors/business.exception.js';
+import { wonDealConditions } from '../finance/won-stage.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { PushService } from '../push/push.service.js';
 import { RealtimeEventsService } from '../realtime/realtime-events.service.js';
@@ -46,6 +47,8 @@ export const NOTIFICATION_TYPES = {
   agendaChanged: 'AGENDA_CHANGED',
   adminBroadcast: 'ADMIN_BROADCAST',
   adminPush: 'ADMIN_PUSH',
+  /** Negócio entrou em Ganho: aviso para o Financeiro faturar (ADR-011). */
+  dealWon: 'DEAL_WON',
 } as const;
 
 /** Erros de contrato das notificações. */
@@ -251,6 +254,7 @@ export class NotificationsService {
     user: AuthUser,
     tenantLeadId: string,
   ): Promise<LeadTaskResponse[]> {
+    await this.assertFinanceCanSeeLead(user, tenantLeadId);
     const tarefas = await this.prisma.leadTask.findMany({
       where: {
         tenantId: user.tenantId,
@@ -271,7 +275,12 @@ export class NotificationsService {
     dto: { title: string; due_at: string },
   ): Promise<LeadTaskResponse> {
     const lead = await this.prisma.tenantLead.findFirst({
-      where: { id: tenantLeadId, tenantId: user.tenantId },
+      where: {
+        id: tenantLeadId,
+        tenantId: user.tenantId,
+        // O Financeiro só cria alerta em negócio ganho (ADR-011).
+        ...(user.operationalRole === 'FINANCEIRO' ? wonDealConditions() : {}),
+      },
       select: { id: true },
     });
 
@@ -310,6 +319,7 @@ export class NotificationsService {
     taskId: string,
     done = true,
   ): Promise<LeadTaskResponse> {
+    await this.assertFinanceCanSeeLead(user, tenantLeadId);
     const tarefa = await this.prisma.leadTask.findFirst({
       where: { id: taskId, tenantId: user.tenantId, tenantLeadId },
     });
@@ -343,6 +353,33 @@ export class NotificationsService {
     });
 
     return toLeadTaskResponse(atualizada);
+  }
+
+  /**
+   * O Financeiro só enxerga os alertas de negócio ganho do tenant (ADR-011):
+   * fora de ganho o lead responde 404, como se não existisse para ele. Os
+   * outros papéis seguem sem consulta extra.
+   */
+  private async assertFinanceCanSeeLead(
+    user: AuthUser,
+    tenantLeadId: string,
+  ): Promise<void> {
+    if (user.operationalRole !== 'FINANCEIRO') return;
+    const lead = await this.prisma.tenantLead.findFirst({
+      where: {
+        id: tenantLeadId,
+        tenantId: user.tenantId,
+        ...wonDealConditions(),
+      },
+      select: { id: true },
+    });
+    if (!lead) {
+      throw new BusinessException(
+        404,
+        NOTIFICATION_ERROR_CODES.leadNotFound,
+        'Lead não encontrado nesta corporação.',
+      );
+    }
   }
 }
 

@@ -538,6 +538,35 @@ describe('LeadsService', () => {
       expect(tx.tenantLead.create).not.toHaveBeenCalled();
     });
 
+    it('recusa o Financeiro atribuindo o lead a si mesmo e cadastra no Pool sem atribuir @spec:AC-473', async () => {
+      const error = await service
+        .createManual(
+          manualDto({ assign_to_me: true }),
+          TENANT_ID,
+          USER_ID,
+          'FINANCEIRO',
+        )
+        .then(
+          () => null,
+          (thrown: unknown) => thrown,
+        );
+
+      expect(error).toBeInstanceOf(BusinessException);
+      expect((error as BusinessException).getStatus()).toBe(403);
+      expect((error as BusinessException).code).toBe('FORBIDDEN');
+      expect((error as BusinessException).message).toContain(
+        'O Financeiro não assume leads',
+      );
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(tx.tenantLead.create).not.toHaveBeenCalled();
+
+      await service.createManual(manualDto(), TENANT_ID, USER_ID, 'FINANCEIRO');
+      expect(tx.tenantLead.create.mock.calls[0][0].data).toMatchObject({
+        assignedUserId: null,
+        status: 'AVAILABLE',
+      });
+    });
+
     it('devolve o ticket como number na resposta', async () => {
       tx.tenantLead.create.mockResolvedValue(
         tenantLeadFixture({ ticketValue: new Prisma.Decimal('1500.50') }),

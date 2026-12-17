@@ -139,6 +139,33 @@ describe('SessionService', () => {
     });
   });
 
+  it('reconhece a sessão do Financeiro e recusa papel desconhecido @spec:AC-466', async () => {
+    const sessionId = await service.create({
+      ...USER,
+      role: 'USUARIO',
+      operationalRole: 'FINANCEIRO',
+    });
+
+    await expect(service.read(sessionId)).resolves.toEqual({
+      userId: USER.id,
+      tenantId: USER.tenantId,
+      sessionId,
+      role: 'USUARIO',
+      operationalRole: 'FINANCEIRO',
+    });
+
+    redis.store.set(
+      'sess:papel-desconhecido',
+      JSON.stringify({
+        userId: 'u1',
+        tenantId: 't1',
+        role: 'USUARIO',
+        operationalRole: 'GERENTE',
+      }),
+    );
+    await expect(service.read('papel-desconhecido')).resolves.toBeNull();
+  });
+
   it('devolve null para sessão inexistente', async () => {
     await expect(service.read('nao-existe')).resolves.toBeNull();
   });

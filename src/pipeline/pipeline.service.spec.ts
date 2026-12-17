@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import {
   BadRequestException,
+  Logger,
   ValidationPipe,
   type ArgumentMetadata,
 } from '@nestjs/common';
@@ -18,6 +19,7 @@ import {
 } from './pipeline-events.service.js';
 import { PipelineService } from './pipeline.service.js';
 import type { StagesService } from '../stages/stages.service.js';
+import type { NotificationsService } from '../notifications/notifications.service.js';
 
 const TENANT_ID = '11111111-1111-4111-8111-111111111111';
 const OTHER_TENANT_ID = '99999999-9999-4999-8999-999999999999';
@@ -160,6 +162,7 @@ function createPrismaDouble() {
   const prisma = {
     stage: { findMany: vi.fn(), findFirst: vi.fn() },
     tenantLead: { findMany: vi.fn(), findFirst: vi.fn() },
+    user: { findMany: vi.fn() },
     $transaction: vi.fn(
       async (arg: unknown, _options?: unknown): Promise<unknown> => {
         if (typeof arg === 'function') {
@@ -237,6 +240,7 @@ describe('PipelineService', () => {
   let events: PipelineEventsService;
   let stages: StagesService;
   let emitSpy: ReturnType<typeof vi.spyOn>;
+  let notifications: { create: ReturnType<typeof vi.fn> };
   let service: PipelineService;
 
   beforeEach(() => {
@@ -246,10 +250,13 @@ describe('PipelineService', () => {
     stages = {
       ensurePersonalBoard: vi.fn().mockResolvedValue([]),
     } as unknown as StagesService;
+    notifications = { create: vi.fn().mockResolvedValue({ id: 'notif-1' }) };
+    prisma.user.findMany.mockResolvedValue([]);
     service = new PipelineService(
       prisma as unknown as PrismaService,
       events,
       stages,
+      notifications as unknown as NotificationsService,
     );
 
     prisma.tenantLead.findFirst.mockResolvedValue(currentLead());
@@ -1060,6 +1067,198 @@ describe('PipelineService', () => {
 
       expect(typeof card.ticket_value).toBe('number');
       expect(card.ticket_value).toBe(9876.54);
+    });
+  });
+
+  describe('perfil Financeiro — data do ganho e escopo', () => {
+    const FINANCE_USER_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const financeUser: AuthUser = {
+      userId: FINANCE_USER_ID,
+      tenantId: TENANT_ID,
+      sessionId: 'sess-4',
+      role: 'USUARIO',
+      operationalRole: 'FINANCEIRO',
+    };
+    const STAGE_WON = {
+      id: 'aaaaaaaa-0000-4000-8000-000000000006',
+      tenantId: TENANT_ID,
+      name: 'Fechado (ganho)',
+      code: '6_fechado_ganho',
+      position: 6,
+      colorHex: '#16A34A',
+      isLostStage: false,
+      ownerId: null,
+      canonicalCode: '6_fechado_ganho',
+    };
+    /** Coluna pessoal do vendedor ancorada no ganho canônico. */
+    const STAGE_WON_PERSONAL = {
+      ...STAGE_WON,
+      id: 'aaaaaaaa-0000-4000-8000-000000000016',
+      code: `${USER_ID}_fechados`,
+      ownerId: USER_ID,
+    };
+    const WON_AT = new Date('2026-10-12T15:00:00.000Z');
+
+    it('o Financeiro salva termos de negócio ganho e não toca lead fora de ganho @spec:AC-472', async () => {
+      arrangeWrite({
+        current: {
+          assignedUserId: OTHER_USER_ID,
+          stage: STAGE_WON,
+          wonAt: WON_AT,
+        },
+      });
+
+      await service.updateCommercialTerms(financeUser, TENANT_LEAD_ID, {
+        version: 3,
+        ticket_value: 50000,
+      });
+      expect(tx.tenantLead.updateMany.mock.calls[0][0].data).toMatchObject({
+        ticketValue: 50000,
+        version: { increment: 1 },
+      });
+
+      tx.tenantLead.updateMany.mockClear();
+      arrangeWrite({ current: { assignedUserId: OTHER_USER_ID } });
+      await expectBusinessError(
+        service.updateCommercialTerms(financeUser, TENANT_LEAD_ID, {
+          version: 3,
+          ticket_value: 50000,
+        }),
+        404,
+        'LEAD_NOT_FOUND',
+      );
+      expect(tx.tenantLead.updateMany).not.toHaveBeenCalled();
+      expect(tx.leadTimelineNote.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('entrar em ganho grava a data e avisa cada Financeiro ativo @spec:AC-476', async () => {
+      arrangeWrite({ targetStage: STAGE_WON });
+      prisma.user.findMany.mockResolvedValue([
+        { id: 'fin-1' },
+        { id: 'fin-2' },
+      ]);
+
+      await service.moveStage(adminUser, TENANT_LEAD_ID, {
+        version: 3,
+        stage_id: STAGE_WON.id,
+      });
+
+      const data = tx.tenantLead.updateMany.mock.calls[0][0].data as Record<
+        string,
+        unknown
+      >;
+      expect(data.wonAt).toBeInstanceOf(Date);
+      expect(prisma.user.findMany).toHaveBeenCalledWith({
+        where: {
+          tenantId: TENANT_ID,
+          operationalRole: 'FINANCEIRO',
+          status: 'ACTIVE',
+        },
+        select: { id: true },
+      });
+      expect(notifications.create).toHaveBeenCalledTimes(2);
+      for (const userId of ['fin-1', 'fin-2']) {
+        expect(notifications.create).toHaveBeenCalledWith({
+          tenantId: TENANT_ID,
+          userId,
+          type: 'DEAL_WON',
+          title: 'Negócio ganho para faturar',
+          body: 'Solar Tech foi fechado como ganho.',
+          link: `/faturamento?deal=${TENANT_LEAD_ID}`,
+        });
+      }
+    });
+
+    it('ganho para ganho não regrava a data nem avisa de novo @spec:AC-476', async () => {
+      arrangeWrite({
+        current: { stage: STAGE_WON, wonAt: WON_AT },
+        targetStage: STAGE_WON_PERSONAL,
+      });
+      prisma.user.findMany.mockResolvedValue([{ id: 'fin-1' }]);
+
+      await service.moveStage(adminUser, TENANT_LEAD_ID, {
+        version: 3,
+        stage_id: STAGE_WON_PERSONAL.id,
+      });
+
+      const data = tx.tenantLead.updateMany.mock.calls[0][0].data as Record<
+        string,
+        unknown
+      >;
+      expect(data).not.toHaveProperty('wonAt');
+      expect(prisma.user.findMany).not.toHaveBeenCalled();
+      expect(notifications.create).not.toHaveBeenCalled();
+    });
+
+    it('uma falha no aviso não desfaz a movimentação @spec:AC-476', async () => {
+      arrangeWrite({ targetStage: STAGE_WON });
+      prisma.user.findMany.mockResolvedValue([{ id: 'fin-1' }]);
+      notifications.create.mockRejectedValue(new Error('Redis fora do ar'));
+      const logSpy = vi
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+
+      const card = await service.moveStage(adminUser, TENANT_LEAD_ID, {
+        version: 3,
+        stage_id: STAGE_WON.id,
+      });
+
+      expect(card.id).toBe(TENANT_LEAD_ID);
+      expect(tx.tenantLead.updateMany).toHaveBeenCalledTimes(1);
+      expect(logSpy).toHaveBeenCalledWith(
+        expect.stringContaining('Redis fora do ar'),
+      );
+      logSpy.mockRestore();
+    });
+
+    it('sair de ganho pelo funil ou pela perda apaga a data e mantém as parcelas @spec:AC-477', async () => {
+      const dealInvoice = { deleteMany: vi.fn(), updateMany: vi.fn() };
+      Object.assign(prisma, { dealInvoice });
+      Object.assign(tx, { dealInvoice });
+
+      arrangeWrite({
+        current: { stage: STAGE_WON, wonAt: WON_AT },
+        targetStage: STAGE_PROPOSAL,
+      });
+      await service.moveStage(adminUser, TENANT_LEAD_ID, {
+        version: 3,
+        stage_id: STAGE_PROPOSAL_ID,
+      });
+      expect(tx.tenantLead.updateMany.mock.calls[0][0].data).toMatchObject({
+        stageId: STAGE_PROPOSAL_ID,
+        wonAt: null,
+      });
+
+      tx.tenantLead.updateMany.mockClear();
+      arrangeWrite({
+        current: { stage: STAGE_WON, wonAt: WON_AT },
+        targetStage: STAGE_LOST,
+        updated: { status: 'LOST' },
+      });
+      await service.markAsLost(adminUser, TENANT_LEAD_ID, {
+        version: 3,
+        loss_reason_code: 'preco',
+      });
+      expect(tx.tenantLead.updateMany.mock.calls[0][0].data).toMatchObject({
+        stageId: STAGE_LOST_ID,
+        status: 'LOST',
+        wonAt: null,
+      });
+
+      // Perder um lead que não estava ganho não mexe na data.
+      tx.tenantLead.updateMany.mockClear();
+      arrangeWrite({ targetStage: STAGE_LOST, updated: { status: 'LOST' } });
+      await service.markAsLost(adminUser, TENANT_LEAD_ID, {
+        version: 3,
+        loss_reason_code: 'preco',
+      });
+      expect(tx.tenantLead.updateMany.mock.calls[0][0].data).not.toHaveProperty(
+        'wonAt',
+      );
+
+      expect(dealInvoice.deleteMany).not.toHaveBeenCalled();
+      expect(dealInvoice.updateMany).not.toHaveBeenCalled();
+      expect(notifications.create).not.toHaveBeenCalled();
     });
   });
 

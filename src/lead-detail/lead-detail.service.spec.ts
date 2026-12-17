@@ -655,6 +655,117 @@ describe('LeadDetailService', () => {
     });
   });
 
+  describe('Financeiro — só negócios ganhos do tenant', () => {
+    const FINANCEIRO_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const financeiro: AuthUser = {
+      ...vendedor,
+      userId: FINANCEIRO_ID,
+      sessionId: 'sess-financeiro',
+      operationalRole: 'FINANCEIRO',
+    };
+    const ETAPA_GANHO = {
+      id: STAGE_ID,
+      tenantId: TENANT_ID,
+      name: 'Fechado (ganho)',
+      code: '6_fechado_ganho',
+      position: 6,
+      colorHex: '#16A34A',
+      isLostStage: false,
+      ownerId: null,
+      canonicalCode: '6_fechado_ganho',
+      createdAt: CRIADO_EM,
+      updatedAt: CRIADO_EM,
+    };
+    /** Negócio ganho de outro vendedor. */
+    const ganhoDeOutro = (overrides: Record<string, unknown> = {}) =>
+      linhaDoLead({
+        assignedUserId: OUTRO_USUARIO_ID,
+        wonAt: new Date('2026-10-12T15:00:00.000Z'),
+        stage: ETAPA_GANHO,
+        ...overrides,
+      });
+
+    it('lê e anota negócio ganho de outro vendedor, recusa lead fora de ganho e só edita a própria nota @spec:AC-471', async () => {
+      prisma.tenantLead.findFirst.mockResolvedValue(ganhoDeOutro());
+      const detalhe = await service.getDetail(TENANT_LEAD_ID, financeiro);
+      expect(detalhe.id).toBe(TENANT_LEAD_ID);
+
+      // Lead em negociação (fora de ganho): some para o Financeiro.
+      prisma.tenantLead.findFirst.mockResolvedValue(
+        linhaDoLead({ assignedUserId: OUTRO_USUARIO_ID }),
+      );
+      await expectBusinessError(
+        service.getDetail(TENANT_LEAD_ID, financeiro),
+        404,
+        'LEAD_NOT_FOUND',
+      );
+      // Etapa de ganho sem a data do ganho também não é negócio ganho.
+      prisma.tenantLead.findFirst.mockResolvedValue(
+        ganhoDeOutro({ wonAt: null }),
+      );
+      await expectBusinessError(
+        service.getDetail(TENANT_LEAD_ID, financeiro),
+        404,
+        'LEAD_NOT_FOUND',
+      );
+      await expectBusinessError(
+        service.createTimelineNote(TENANT_LEAD_ID, financeiro, {
+          type: 'NOTE',
+          content: 'Fora de ganho.',
+        }),
+        404,
+        'LEAD_NOT_FOUND',
+      );
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+
+      // Em negócio ganho, cria a nota.
+      prepararNota();
+      prisma.tenantLead.findFirst.mockResolvedValue(ganhoDeOutro());
+      await service.createTimelineNote(TENANT_LEAD_ID, financeiro, {
+        type: 'NOTE',
+        content: 'NF 1 emitida.',
+      });
+      expect(tx.leadTimelineNote.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ userId: FINANCEIRO_ID }),
+        }),
+      );
+
+      // Edita a própria anotação...
+      const notaDoFinanceiro = {
+        id: NOTA_ID,
+        tenantLeadId: TENANT_LEAD_ID,
+        userId: FINANCEIRO_ID,
+        authorName: 'Ana Vieira',
+        type: LeadTimelineNoteType.NOTE,
+        title: 'Anotação',
+        content: 'NF 1 emitida.',
+        createdAt: new Date('2026-10-27T14:30:00.000Z'),
+        updatedAt: null,
+        user: { id: FINANCEIRO_ID, name: 'Ana Vieira' },
+      };
+      prisma.leadTimelineNote.findFirst.mockResolvedValue(notaDoFinanceiro);
+      await service.updateTimelineNote(TENANT_LEAD_ID, NOTA_ID, financeiro, {
+        content: 'NF 1 emitida e enviada.',
+      });
+      expect(prisma.leadTimelineNote.update).toHaveBeenCalledTimes(1);
+
+      // ...mas não a do vendedor.
+      prisma.leadTimelineNote.findFirst.mockResolvedValue({
+        ...notaDoFinanceiro,
+        userId: OUTRO_USUARIO_ID,
+      });
+      await expectBusinessError(
+        service.updateTimelineNote(TENANT_LEAD_ID, NOTA_ID, financeiro, {
+          content: 'Nota alheia.',
+        }),
+        403,
+        'FORBIDDEN',
+      );
+      expect(prisma.leadTimelineNote.update).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('congela o nome do autor na nota, para sobreviver à exclusão @spec:AC-253', async () => {
     prepararNota();
 

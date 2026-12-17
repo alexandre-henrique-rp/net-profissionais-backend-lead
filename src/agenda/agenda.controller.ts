@@ -61,7 +61,7 @@ export class AgendaController {
   ) {}
 
   @Get()
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({
     summary: 'Eventos da agenda no período',
     description:
@@ -73,7 +73,7 @@ export class AgendaController {
   }
 
   @Get('people')
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({
     summary: 'Diretório do time com a cor de cada pessoa',
     description:
@@ -85,7 +85,7 @@ export class AgendaController {
   }
 
   @Post()
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({
     summary: 'Cria um evento na agenda',
     description:
@@ -101,7 +101,7 @@ export class AgendaController {
   }
 
   @Patch(':id')
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({ summary: 'Edita um evento (dono ou Administrador)' })
   @ApiResponse({ status: 200, description: 'Evento atualizado.' })
   @ApiResponse({ status: 403, description: 'O evento é de outra pessoa.' })
@@ -116,7 +116,7 @@ export class AgendaController {
 
   @Post(':id/complete')
   @HttpCode(200)
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({
     summary: 'Marca o evento como concluído (dono ou Administrador)',
     description: 'Grava `completed_at`. Chamar de novo mantém a data original.',
@@ -130,7 +130,7 @@ export class AgendaController {
 
   @Post(':id/reopen')
   @HttpCode(200)
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({
     summary: 'Desfaz a conclusão do evento (dono ou Administrador)',
   })
@@ -143,7 +143,7 @@ export class AgendaController {
 
   @Delete(':id')
   @HttpCode(200)
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({ summary: 'Apaga um evento (dono ou Administrador)' })
   @ApiResponse({ status: 200, description: 'Evento apagado.' })
   @ApiResponse({ status: 403, description: 'O evento é de outra pessoa.' })
@@ -153,7 +153,7 @@ export class AgendaController {
 
   @Post(':id/restore')
   @HttpCode(200)
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({
     summary: 'Desfaz a exclusão do evento (dono ou Administrador)',
     description:
@@ -167,7 +167,7 @@ export class AgendaController {
   }
 
   @Get(':id/details')
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({
     summary: 'Subtarefas, comentários e anexos do agendamento',
   })
@@ -181,7 +181,7 @@ export class AgendaController {
   }
 
   @Get(':id/notifications')
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({
     summary: 'A minha preferência de notificação e a flag do cliente',
     description:
@@ -198,7 +198,7 @@ export class AgendaController {
   }
 
   @Patch(':id/notifications')
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({
     summary: 'Liga ou desliga a minha notificação do evento',
     description:
@@ -219,7 +219,7 @@ export class AgendaController {
   }
 
   @Post(':id/subtasks')
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({ summary: 'Adiciona uma subtarefa ao agendamento' })
   @ApiResponse({ status: 201, description: 'Subtarefa criada.' })
   createSubtask(
@@ -231,7 +231,7 @@ export class AgendaController {
   }
 
   @Patch(':id/subtasks/:subtaskId')
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({ summary: 'Atualiza título ou conclusão da subtarefa' })
   @ApiResponse({ status: 200, description: 'Subtarefa atualizada.' })
   updateSubtask(
@@ -245,7 +245,7 @@ export class AgendaController {
 
   @Delete(':id/subtasks/:subtaskId')
   @HttpCode(200)
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({ summary: 'Remove uma subtarefa do agendamento' })
   @ApiResponse({ status: 200, description: 'Subtarefa removida.' })
   deleteSubtask(
@@ -257,7 +257,7 @@ export class AgendaController {
   }
 
   @Post(':id/comments')
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({ summary: 'Publica um comentário no agendamento' })
   @ApiResponse({ status: 201, description: 'Comentário publicado.' })
   createComment(
@@ -270,7 +270,7 @@ export class AgendaController {
 
   @Delete(':id/comments/:commentId')
   @HttpCode(200)
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({ summary: 'Remove um comentário do agendamento' })
   @ApiResponse({ status: 200, description: 'Comentário removido.' })
   deleteComment(
@@ -282,7 +282,7 @@ export class AgendaController {
   }
 
   @Post(':id/attachments')
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @UseInterceptors(
     FileInterceptor('file', { limits: { fileSize: MAX_ATTACHMENT_BYTES } }),
   )
@@ -305,7 +305,7 @@ export class AgendaController {
   }
 
   @Get(':id/attachments/:attachmentId/download')
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiProduces('application/octet-stream')
   @ApiOperation({ summary: 'Baixa um arquivo anexado ao agendamento' })
   @ApiResponse({ status: 200, description: 'Conteúdo binário do arquivo.' })
@@ -326,7 +326,7 @@ export class AgendaController {
 
   @Delete(':id/attachments/:attachmentId')
   @HttpCode(200)
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
   @ApiOperation({ summary: 'Remove um arquivo anexado ao agendamento' })
   @ApiResponse({ status: 200, description: 'Arquivo removido.' })
   deleteAttachment(

@@ -39,7 +39,7 @@ export class LeadsController {
 
   @Post('manual')
   @HttpCode(201)
-  @Roles('ADMIN', 'CAPTADOR', 'VENDEDOR')
+  @Roles('ADMIN', 'CAPTADOR', 'VENDEDOR', 'FINANCEIRO')
   @ApiOperation({
     summary: 'Cadastra um lead manualmente (PJ ou PF) e o envia ao Pool',
   })
@@ -53,7 +53,8 @@ export class LeadsController {
   })
   @ApiResponse({
     status: 403,
-    description: 'Captadores não podem atribuir captações à própria carteira.',
+    description:
+      'Captadores e o Financeiro não podem atribuir captações à própria carteira.',
   })
   @ApiResponse({ status: 401, description: 'Sessão ausente ou expirada.' })
   @ApiResponse({
@@ -78,7 +79,7 @@ export class LeadsController {
   }
 
   @Get('pool')
-  @Roles('ADMIN', 'CAPTADOR', 'VENDEDOR')
+  @Roles('ADMIN', 'CAPTADOR', 'VENDEDOR', 'FINANCEIRO')
   @ApiOperation({
     summary: 'Lista os leads disponíveis no Pool com filtros e paginação',
   })

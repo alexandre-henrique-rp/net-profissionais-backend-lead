@@ -31,6 +31,8 @@ enum OperationalRole {
   ADMIN
   CAPTADOR
   VENDEDOR
+  /// Faturamento, comissões e metas dos negócios ganhos (ADR-011).
+  FINANCEIRO
 }
 
 enum UserStatus {
@@ -108,20 +110,22 @@ enum LeadSpecialDateType {
 }
 
 model Tenant {
-  id                   String   @id @default(uuid()) @db.Uuid
-  name                 String
-  tradeName            String?
-  cnpj                 String?  @db.VarChar(14)
-  webhookToken         String   @unique
-  maxUsers             Int      @default(10)
-  aisaApiKeyEncrypted  String?
-  aisaBaseUrl          String?
-  aiLlmProvider        String?  @db.VarChar(20)
-  aiLlmModel           String?  @db.VarChar(120)
-  aiLlmApiKeyEncrypted String?
-  aiLlmBaseUrl         String?
-  createdAt            DateTime @default(now())
-  updatedAt            DateTime @updatedAt
+  id                    String   @id @default(uuid()) @db.Uuid
+  name                  String
+  tradeName             String?
+  cnpj                  String?  @db.VarChar(14)
+  webhookToken          String   @unique
+  maxUsers              Int      @default(10)
+  aisaApiKeyEncrypted   String?
+  aisaBaseUrl           String?
+  aiLlmProvider         String?  @db.VarChar(20)
+  aiLlmModel            String?  @db.VarChar(120)
+  aiLlmApiKeyEncrypted  String?
+  aiLlmBaseUrl          String?
+  /// Percentual padrão de comissão da corporação (ASM-174); começa em 0%.
+  defaultCommissionRate Decimal  @default(0) @db.Decimal(5, 2)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
 
   users         User[]
   stages        Stage[]
@@ -135,10 +139,14 @@ model Tenant {
   pushSubscriptions PushSubscription[]
   pushDeliveries    PushDelivery[]
 
-  taskAccesses  TaskAccess[]
-  taskPages     TaskPage[]
-  tasks         Task[]
-  taskReminders TaskReminder[]
+  taskAccesses      TaskAccess[]
+  taskPages         TaskPage[]
+  tasks             Task[]
+  taskReminders     TaskReminder[]
+  dealInvoices      DealInvoice[]
+  salesGoals        SalesGoal[]
+  teamSalesGoals    TeamSalesGoal[]
+  commissionPayouts CommissionPayout[]
 }
 
 model User {
@@ -155,6 +163,8 @@ model User {
   /// Cor do colaborador na agenda e nos eventos que ele cria (ADR-007).
   /// Vem de uma paleta fixa e nunca repete entre pessoas do mesmo tenant.
   colorHex        String?         @db.VarChar(7)
+  /// Percentual próprio de comissão; nulo usa o padrão da corporação (ASM-174).
+  commissionRate  Decimal?        @db.Decimal(5, 2)
   lastLoginAt     DateTime?
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
@@ -466,6 +476,9 @@ model TenantLead {
   /// Marca quando o lead foi assumido do Pool. É a base da cota diária de
   /// captação e **não** é zerado ao devolver o lead ao Pool.
   claimedAt         DateTime?
+  /// Data em que o negócio entrou em Ganho (ADR-011). Volta a nulo quando o
+  /// negócio sai de Ganho; é a base do mês da comissão (ASM-179, ASM-180).
+  wonAt             DateTime?
   createdAt         DateTime         @default(now())
   updatedAt         DateTime         @updatedAt
 
@@ -478,12 +491,14 @@ model TenantLead {
   agendaEvents  AgendaEvent[]
   leadTasks     LeadTask[]
   tasks         Task[]
+  invoices      DealInvoice[]
 
   @@unique([tenantId, leadId])
   @@index([tenantId, status])
   @@index([tenantId, customSector])
   @@index([assignedUserId])
   @@index([assignedUserId, claimedAt])
+  @@index([tenantId, wonAt])
 }
 
 /// Contato do cliente. Escopado por tenant: o mesmo `Lead` pode existir em várias
@@ -879,4 +894,93 @@ model TaskAttachment {
   user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@index([taskId, createdAt])
+}
+
+/// Situação gravada da parcela. "Vencida" é derivada (ASM-176), não gravada.
+enum InvoiceStatus {
+  EM_ABERTO
+  PAGA
+  CANCELADA
+}
+
+/// Parcela do faturamento de um negócio ganho (ADR-011, Q-075).
+model DealInvoice {
+  id              String        @id @default(uuid()) @db.Uuid
+  tenantId        String        @db.Uuid
+  tenantLeadId    String        @db.Uuid
+  installment     Int
+  invoiceNumber   String        @db.VarChar(40)
+  issuedAt        DateTime      @db.Date
+  dueDate         DateTime      @db.Date
+  amount          Decimal       @db.Decimal(14, 2)
+  status          InvoiceStatus @default(EM_ABERTO)
+  paidAt          DateTime?     @db.Date
+  paidAmount      Decimal?      @db.Decimal(14, 2)
+  cancelReason    String?
+  notes           String?
+  /// Autoria sem relação: excluir o usuário não apaga a parcela.
+  createdByUserId String?       @db.Uuid
+  updatedByUserId String?       @db.Uuid
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenantLead TenantLead @relation(fields: [tenantLeadId], references: [id], onDelete: Cascade)
+
+  @@index([tenantLeadId, installment])
+  @@index([tenantId, invoiceNumber])
+}
+
+/// Meta mensal de um vendedor (ADR-011, Q-077). `month` é o 1º dia do mês.
+/// `userId` não tem relação: excluir o vendedor não apaga o histórico de metas (ASM-191).
+model SalesGoal {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @db.Uuid
+  userId    String   @db.Uuid
+  month     DateTime @db.Date
+  amount    Decimal  @db.Decimal(14, 2)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, userId, month])
+}
+
+/// Meta mensal do time, com valor próprio (ADR-011, Q-077).
+model TeamSalesGoal {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @db.Uuid
+  month     DateTime @db.Date
+  amount    Decimal  @db.Decimal(14, 2)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, month])
+}
+
+/// Comissão do mês marcada como paga (ADR-011, Q-078). Base, percentual e
+/// valor ficam congelados no momento do pagamento (ASM-189). `userId` não tem
+/// relação e o nome do vendedor fica congelado em `userName`: excluir o
+/// vendedor não apaga o pagamento (ASM-191).
+model CommissionPayout {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @db.Uuid
+  userId       String   @db.Uuid
+  /// Nome do vendedor no momento do pagamento.
+  userName     String
+  month        DateTime @db.Date
+  baseAmount   Decimal  @db.Decimal(14, 2)
+  rate         Decimal  @db.Decimal(5, 2)
+  amount       Decimal  @db.Decimal(14, 2)
+  paidAt       DateTime @db.Date
+  /// Quem marcou o pagamento, sem relação: excluir o usuário não apaga o registro.
+  paidByUserId String?  @db.Uuid
+  createdAt    DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, userId, month])
 }

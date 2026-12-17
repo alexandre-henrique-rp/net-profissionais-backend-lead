@@ -3,6 +3,9 @@ import { ApiCookieAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagg
 import type { AuthUser } from '../common/auth/auth.types.js';
 import { CurrentUser } from '../common/auth/current-user.decorator.js';
 import { Roles } from '../common/auth/roles.decorator.js';
+import { FinanceDashboardQueryDto } from '../finance/dto/finance-dashboard-query.dto.js';
+import { FinanceDashboardService } from '../finance/finance-dashboard.service.js';
+import type { FinanceDashboard } from '../finance/finance.types.js';
 import { DashboardQueryDto } from './dto/dashboard-query.dto.js';
 import { DashboardService } from './dashboard.service.js';
 import type {
@@ -22,7 +25,10 @@ import type {
 @ApiCookieAuth('np_session')
 @Controller('dashboard')
 export class DashboardController {
-  constructor(private readonly dashboard: DashboardService) {}
+  constructor(
+    private readonly dashboard: DashboardService,
+    private readonly financeDashboard: FinanceDashboardService,
+  ) {}
 
   @Get('admin')
   @Roles('ADMIN')
@@ -84,5 +90,25 @@ export class DashboardController {
     @Query() query: DashboardQueryDto,
   ): Promise<CaptadorDashboardResponse> {
     return this.dashboard.getCaptadorDashboard(user, query);
+  }
+
+  @Get('finance')
+  @Roles('FINANCEIRO', 'ADMIN')
+  @ApiOperation({
+    summary: 'Dashboard do Financeiro',
+    description:
+      'Receita ganha, a faturar, a receber e recebido no período (`period`/`start_date`/`end_date` dos outros dashboards). ' +
+      'Os KPIs de ganho, a faturar e a receber são da coorte de negócios ganhos no período; `received_*` conta as parcelas pagas no período em qualquer negócio ganho. ' +
+      'Meta do time, linhas dos vendedores e comissões pendentes são do mês do fim do período; `recent` traz até 5 ganhos do período ainda não pagos.',
+  })
+  @ApiResponse({ status: 200, description: 'Painel financeiro do período (`FinanceDashboard`).' })
+  @ApiResponse({ status: 400, description: '`VALIDATION_ERROR` — período inválido.' })
+  @ApiResponse({ status: 401, description: '`UNAUTHORIZED` — sessão ausente ou expirada.' })
+  @ApiResponse({ status: 403, description: '`FORBIDDEN` — perfil sem acesso ao financeiro.' })
+  async finance(
+    @CurrentUser() user: AuthUser,
+    @Query() query: FinanceDashboardQueryDto,
+  ): Promise<FinanceDashboard> {
+    return this.financeDashboard.getDashboard(user, query);
   }
 }

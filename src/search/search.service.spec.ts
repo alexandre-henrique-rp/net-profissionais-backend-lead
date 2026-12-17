@@ -190,6 +190,39 @@ describe('SearchService', () => {
       expect(tarefas).toMatchObject({ tenantId: TENANT_ID });
     });
 
+    it('o Financeiro encontra o Pool e os negócios ganhos do tenant, sem limitar à carteira @spec:AC-474', async () => {
+      const financeUser: AuthUser = {
+        ...sellerUser,
+        sessionId: 'sess-financeiro',
+        operationalRole: 'FINANCEIRO',
+      };
+
+      await service.search(financeUser, { q: 'solar' });
+
+      const leads = argsDe(prisma.tenantLead.findMany).where as Record<
+        string,
+        unknown
+      >;
+      expect(leads).not.toHaveProperty('assignedUserId');
+      expect(leads).toMatchObject({
+        tenantId: TENANT_ID,
+        OR: [
+          { status: { in: ['AVAILABLE', 'RETURNED_TO_POOL'] } },
+          {
+            wonAt: { not: null },
+            status: { not: 'LOST' },
+            stage: {
+              isLostStage: false,
+              OR: [
+                { ownerId: null, code: '6_fechado_ganho' },
+                { ownerId: { not: null }, canonicalCode: '6_fechado_ganho' },
+              ],
+            },
+          },
+        ],
+      });
+    });
+
     it('a agenda vem da corporação inteira, para qualquer papel @spec:AC-413', async () => {
       await service.search(sellerUser, { q: 'solar' });
 
