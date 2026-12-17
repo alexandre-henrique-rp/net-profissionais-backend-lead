@@ -254,7 +254,7 @@ export class UsersService {
     const nextStatus = dto.status ?? target.status;
 
     // O snapshot da sessão (`sess:<id>`) congela role/operationalRole por até
-    // 8h; comparar com o banco evita derrubar sessão sem motivo.
+    // 15 dias; comparar com o banco evita derrubar sessão sem motivo.
     const rolesChanged =
       nextRole !== target.role ||
       nextOperationalRole !== target.operationalRole;

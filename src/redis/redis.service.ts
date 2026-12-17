@@ -20,8 +20,8 @@ export const REDIS_KEYS = {
 
 /** Tempos de vida das chaves, em segundos. */
 export const REDIS_TTL = {
-  /** Sessão autenticada: 8 horas. */
-  session: 8 * 60 * 60,
+  /** Sessão autenticada: 15 dias. */
+  session: 15 * 24 * 60 * 60,
   /** Cache de CNPJ: 24 horas. */
   cnpjCache: 24 * 60 * 60,
   /** Janela de proteção contra força bruta no login: 15 minutos. */

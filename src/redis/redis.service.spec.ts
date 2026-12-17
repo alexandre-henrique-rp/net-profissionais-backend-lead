@@ -47,7 +47,7 @@ describe('RedisService', () => {
     service = new RedisService(redis);
   });
 
-  it('grava a sessão na chave sess: com validade de 8 horas @spec:AC-008', async () => {
+  it('grava a sessão na chave sess: com validade de 15 dias @spec:AC-008', async () => {
     await service.setSession('abc123', '{"userId":"u1"}');
 
     expect(redis.store.get('sess:abc123')).toBe('{"userId":"u1"}');
@@ -55,7 +55,7 @@ describe('RedisService', () => {
       method: 'set',
       args: ['sess:abc123', '{"userId":"u1"}', 'EX', REDIS_TTL.session],
     });
-    expect(REDIS_TTL.session).toBe(8 * 60 * 60);
+    expect(REDIS_TTL.session).toBe(15 * 24 * 60 * 60);
   });
 
   it('lê a sessão pela mesma chave @spec:AC-008', async () => {

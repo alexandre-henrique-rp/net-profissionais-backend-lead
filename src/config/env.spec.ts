@@ -21,7 +21,7 @@ describe('configuração de ambiente', () => {
     ]);
   });
 
-  it('usa a porta e a origem padrão quando não vêm do ambiente', () => {
+  it('usa a porta, a origem e a validade de JWT padrão quando não vêm do ambiente', () => {
     const config = validateEnv({
       DATABASE_URL: 'postgresql://u:s@servidor:5432/db',
       REDIS_URL: 'redis://servidor:6379',
@@ -29,6 +29,7 @@ describe('configuração de ambiente', () => {
 
     expect(config.PORT).toBe(3000);
     expect(config.CORS_ORIGINS).toEqual(['http://localhost:5173']);
+    expect(config.JWT_EXPIRES_IN).toBe('15d');
   });
 
   it('rejeita uma porta que não é número @spec:AC-014', () => {

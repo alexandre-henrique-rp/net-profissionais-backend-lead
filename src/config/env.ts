@@ -87,7 +87,7 @@ export class EnvironmentVariables {
   @IsString()
   JWT_SECRET?: string;
 
-  /** Validade do token (formato do `jsonwebtoken`, ex.: `8h`). */
+  /** Validade do token (formato do `jsonwebtoken`, ex.: `15d`). */
   @IsOptional()
   @IsString()
   JWT_EXPIRES_IN?: string;
@@ -186,7 +186,7 @@ const DEFAULT_NODE_ENV = 'development';
  * que qualquer pessoa assine um token válido (inclusive com `role: ADMIN`).
  * Sem `JWT_SECRET` no ambiente, `resolveJwtSecret` gera um segredo efêmero.
  */
-const DEFAULT_JWT_EXPIRES_IN = '8h';
+const DEFAULT_JWT_EXPIRES_IN = '15d';
 const DEFAULT_MAIL_FROM = 'nao-responda@netprofissionais.com.br';
 
 /**

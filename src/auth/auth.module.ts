@@ -22,7 +22,7 @@ import { AuthService } from './auth.service.js';
       useFactory: () => ({
         secret: env().JWT_SECRET,
         signOptions: {
-          // O valor vem do ambiente no formato do `jsonwebtoken` (`8h`).
+          // O valor vem do ambiente no formato do `jsonwebtoken` (`15d`).
           expiresIn: env().JWT_EXPIRES_IN as JwtSignOptions['expiresIn'],
         },
       }),

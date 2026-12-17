@@ -48,7 +48,7 @@ function isOperationalRole(value: unknown): value is AuthOperationalRole {
 }
 
 /**
- * Sessão autenticada apoiada no Redis (`sess:<id>`, TTL de 8h).
+ * Sessão autenticada apoiada no Redis (`sess:<id>`, TTL de 15 dias).
  *
  * Fonte única de verdade do login: se a chave sumiu, o usuário está deslogado —
  * inclusive quando um administrador bloqueia a conta (as sessões do usuário são

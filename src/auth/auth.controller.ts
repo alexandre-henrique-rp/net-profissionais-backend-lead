@@ -69,7 +69,7 @@ export class AuthController {
         // esta opção passa a `true`.
         secure: false,
         path: '/',
-        // O cookie morre junto com a sessão no Redis (8h).
+        // O cookie morre junto com a sessão no Redis (15 dias).
         maxAge: REDIS_TTL.session * 1000,
       });
 

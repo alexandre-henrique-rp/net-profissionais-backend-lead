@@ -95,13 +95,13 @@ describe('SessionService', () => {
     service = new SessionService(new RedisService(redis), redis);
   });
 
-  it('abre a sessão em sess:<id> com validade de 8 horas @spec:AC-043', async () => {
+  it('abre a sessão em sess:<id> com validade de 15 dias @spec:AC-043', async () => {
     const sessionId = await service.create(USER);
 
     expect(sessionId).toMatch(UUID_PATTERN);
     expect(redis.store.has(`sess:${sessionId}`)).toBe(true);
     expect(redis.ttls.get(`sess:${sessionId}`)).toBe(REDIS_TTL.session);
-    expect(REDIS_TTL.session).toBe(8 * 60 * 60);
+    expect(REDIS_TTL.session).toBe(15 * 24 * 60 * 60);
   });
 
   it('grava na sessão o usuário completo (com sessionId e papéis)', async () => {
