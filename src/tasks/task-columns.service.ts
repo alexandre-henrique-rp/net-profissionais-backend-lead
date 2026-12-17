@@ -102,15 +102,19 @@ export class TaskColumnsService {
     const viraConcluida =
       dto.is_done !== undefined && dto.is_done !== coluna.isDone;
 
+    const dados: Prisma.TaskColumnUpdateInput = {
+      ...(dto.name !== undefined ? { name: dto.name } : {}),
+      ...(dto.color_hex !== undefined ? { colorHex: dto.color_hex } : {}),
+      ...(dto.is_done !== undefined ? { isDone: dto.is_done } : {}),
+    };
+
     const atualizada = await this.prisma.$transaction(async (tx) => {
-      await tx.taskColumn.update({
-        where: { id: coluna.id },
-        data: {
-          ...(dto.name !== undefined ? { name: dto.name } : {}),
-          ...(dto.color_hex !== undefined ? { colorHex: dto.color_hex } : {}),
-          ...(dto.is_done !== undefined ? { isDone: dto.is_done } : {}),
-        },
-      });
+      if (Object.keys(dados).length > 0) {
+        await tx.taskColumn.update({
+          where: { id: coluna.id },
+          data: dados,
+        });
+      }
 
       if (viraConcluida) {
         await tx.task.updateMany({

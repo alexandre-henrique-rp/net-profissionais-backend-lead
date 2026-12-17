@@ -246,6 +246,77 @@ describe('TaskColumnsService', () => {
       expect(atualizada.position).toBe(1);
     });
 
+    it('reordena quadro com 4 colunas sem update vazio e persiste posições normalizadas @spec:AC-375', async () => {
+      const COLUNA_3_ID = '88888888-8888-4888-8888-888888888888';
+      const COLUNA_4_ID = '99999999-9999-4999-8999-999999999999';
+
+      tx.taskColumn.findMany.mockResolvedValue([
+        coluna({ id: COLUNA_ID, name: 'Backlog', position: 0 }),
+        coluna({ id: OUTRA_COLUNA_ID, name: 'Fazendo', position: 1 }),
+        coluna({ id: COLUNA_3_ID, name: 'Revisão', position: 2 }),
+        coluna({ id: COLUNA_4_ID, name: 'Concluído', position: 3, isDone: true }),
+      ]);
+
+      const movidaFrente = await service.update(membro, COLUNA_ID, {
+        position: 2,
+      });
+
+      expect(tx.taskColumn.update).not.toHaveBeenCalledWith({
+        where: { id: COLUNA_ID },
+        data: {},
+      });
+      expect(tx.taskColumn.update).toHaveBeenCalledWith({
+        where: { id: OUTRA_COLUNA_ID },
+        data: { position: 0 },
+      });
+      expect(tx.taskColumn.update).toHaveBeenCalledWith({
+        where: { id: COLUNA_3_ID },
+        data: { position: 1 },
+      });
+      expect(tx.taskColumn.update).toHaveBeenCalledWith({
+        where: { id: COLUNA_ID },
+        data: { position: 2 },
+      });
+      expect(movidaFrente.position).toBe(2);
+
+      tx.taskColumn.update.mockClear();
+      prisma.taskColumn.findFirst.mockResolvedValueOnce(
+        coluna({ id: COLUNA_4_ID, name: 'Concluído', position: 3, isDone: true }),
+      );
+      tx.taskColumn.findMany.mockResolvedValue([
+        coluna({ id: OUTRA_COLUNA_ID, name: 'Fazendo', position: 0 }),
+        coluna({ id: COLUNA_3_ID, name: 'Revisão', position: 1 }),
+        coluna({ id: COLUNA_ID, name: 'Backlog', position: 2 }),
+        coluna({ id: COLUNA_4_ID, name: 'Concluído', position: 3, isDone: true }),
+      ]);
+
+      const movidaInicio = await service.update(membro, COLUNA_4_ID, {
+        position: 0,
+      });
+
+      expect(tx.taskColumn.update).not.toHaveBeenCalledWith({
+        where: { id: COLUNA_4_ID },
+        data: {},
+      });
+      expect(tx.taskColumn.update).toHaveBeenCalledWith({
+        where: { id: COLUNA_4_ID },
+        data: { position: 0 },
+      });
+      expect(tx.taskColumn.update).toHaveBeenCalledWith({
+        where: { id: OUTRA_COLUNA_ID },
+        data: { position: 1 },
+      });
+      expect(tx.taskColumn.update).toHaveBeenCalledWith({
+        where: { id: COLUNA_3_ID },
+        data: { position: 2 },
+      });
+      expect(tx.taskColumn.update).toHaveBeenCalledWith({
+        where: { id: COLUNA_ID },
+        data: { position: 3 },
+      });
+      expect(movidaInicio.position).toBe(0);
+    });
+
     it('marcar a coluna como concluído conclui as tarefas dela @spec:AC-375', async () => {
       await service.update(membro, COLUNA_ID, { is_done: true });
 
