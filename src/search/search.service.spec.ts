@@ -37,6 +37,14 @@ const captorUser: AuthUser = {
   operationalRole: 'CAPTADOR',
 };
 
+const financeUser: AuthUser = {
+  userId: OUTRO_USER_ID,
+  tenantId: TENANT_ID,
+  sessionId: 'sess-financeiro',
+  role: 'USUARIO',
+  operationalRole: 'FINANCEIRO',
+};
+
 const LEAD_ROW = {
   id: TENANT_LEAD_ID,
   lead: {
@@ -52,6 +60,8 @@ const EVENT_ROW = {
   id: EVENT_ID,
   title: 'Reunião Solar Tech',
   startsAt: new Date('2026-12-20T13:00:00.000Z'),
+  scope: 'GENERAL' as const,
+  ownerUserId: USER_ID,
   owner: { name: 'Ana Vendedora' },
 };
 
@@ -106,6 +116,8 @@ describe('SearchService', () => {
         title: 'Reunião Solar Tech',
         starts_at: EVENT_ROW.startsAt,
         owner_name: 'Ana Vendedora',
+        scope: 'GENERAL',
+        owner_user_id: USER_ID,
       },
     ]);
     expect(resposta.tarefas).toEqual([
@@ -223,8 +235,44 @@ describe('SearchService', () => {
       });
     });
 
-    it('a agenda vem da corporação inteira, para qualquer papel @spec:AC-413', async () => {
+    it('vendedor busca na agenda geral e na própria agenda pessoal @spec:AC-413', async () => {
       await service.search(sellerUser, { q: 'solar' });
+
+      const agenda = argsDe(prisma.agendaEvent.findMany).where as Record<
+        string,
+        unknown
+      >;
+
+      expect(agenda).toEqual({
+        tenantId: TENANT_ID,
+        deletedAt: null,
+        OR: [
+          { scope: 'GENERAL' },
+          { scope: 'PERSONAL', ownerUserId: USER_ID },
+        ],
+        title: { contains: 'solar', mode: 'insensitive' },
+      });
+    });
+
+    it('financeiro busca somente na própria agenda pessoal (sem agenda geral) @spec:AC-413', async () => {
+      await service.search(financeUser, { q: 'solar' });
+
+      const agenda = argsDe(prisma.agendaEvent.findMany).where as Record<
+        string,
+        unknown
+      >;
+
+      expect(agenda).toEqual({
+        tenantId: TENANT_ID,
+        deletedAt: null,
+        scope: 'PERSONAL',
+        ownerUserId: OUTRO_USER_ID,
+        title: { contains: 'solar', mode: 'insensitive' },
+      });
+    });
+
+    it('admin busca em todos os escopos da corporação @spec:AC-413', async () => {
+      await service.search(adminUser, { q: 'solar' });
 
       const agenda = argsDe(prisma.agendaEvent.findMany).where as Record<
         string,

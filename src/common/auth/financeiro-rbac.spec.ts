@@ -46,7 +46,6 @@ const rotas = (controller: Controller, metodos: readonly string[]): Rota[] =>
 const ACEITA: Rota[] = [
   ...rotas(AgendaController, [
     'list',
-    'people',
     'create',
     'update',
     'complete',
@@ -120,6 +119,7 @@ function metodosDe(controller: Controller): string[] {
 
 /** As rotas que continuam fechadas ao Financeiro. */
 const NEGA: Rota[] = [
+  ...rotas(AgendaController, ['people']),
   ...rotas(PipelineController, ['getPipeline', 'moveStage', 'markAsLost']),
   ...rotas(LeadsController, ['claim']),
   ...rotas(LeadDetailController, ['update', 'unlink']),
@@ -164,7 +164,7 @@ const NEGA: Rota[] = [
 
 describe('matriz de acesso do Financeiro', () => {
   it('abre ao Financeiro só as rotas da matriz do doc 09 §14 @spec:AC-469', () => {
-    expect(ACEITA).toHaveLength(39);
+    expect(ACEITA).toHaveLength(38);
 
     for (const rota of ACEITA) {
       const papeis = papeisDa(rota);

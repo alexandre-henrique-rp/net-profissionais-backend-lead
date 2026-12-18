@@ -99,6 +99,7 @@ export class AgendaRemindersService {
       select: {
         id: true,
         tenantId: true,
+        scope: true,
         title: true,
         location: true,
         startsAt: true,
@@ -146,23 +147,27 @@ export class AgendaRemindersService {
           .map((preferencia) => preferencia.userId),
       );
 
-      // Dono e participantes, sem repetir quem aparece duas vezes.
+      // Dono e participantes (na agenda pessoal, só o dono recebe).
       const pessoas = new Map<string, { name: string; email: string }>();
       pessoas.set(evento.owner.id, {
         name: evento.owner.name,
         email: evento.owner.email,
       });
 
-      for (const participante of evento.participants) {
-        pessoas.set(participante.user.id, {
-          name: participante.user.name,
-          email: participante.user.email,
-        });
+      if (evento.scope !== 'PERSONAL') {
+        for (const participante of evento.participants) {
+          pessoas.set(participante.user.id, {
+            name: participante.user.name,
+            email: participante.user.email,
+          });
+        }
       }
 
       const destinatarios = [...pessoas].filter(
         ([userId]) => !desligados.has(userId),
       );
+      const linkAgenda =
+        evento.scope === 'PERSONAL' ? '/agenda-pessoal' : '/agenda';
 
       for (const [userId, pessoa] of destinatarios) {
         await this.notifications.create({
@@ -171,7 +176,7 @@ export class AgendaRemindersService {
           type: NOTIFICATION_TYPES.agendaReminder,
           title: `Reunião em ${minutos} minutos`,
           body: `${evento.title} · ${formatarHora(evento.startsAt)}`,
-          link: '/agenda',
+          link: linkAgenda,
         });
 
         await this.enviarEmail(() =>
@@ -182,7 +187,7 @@ export class AgendaRemindersService {
             startsAt: evento.startsAt,
             minutes: minutos,
             location: evento.location,
-            link: '/agenda',
+            link: linkAgenda,
           }),
         );
       }

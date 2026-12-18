@@ -57,6 +57,13 @@ const participante: AuthUser = {
   sessionId: 'sess-3',
 };
 
+const financeiro: AuthUser = {
+  ...vendedor,
+  userId: PARTICIPANT_ID,
+  sessionId: 'sess-4',
+  operationalRole: 'FINANCEIRO',
+};
+
 /** Evento do banco como o `include` do serviço resolve. */
 function evento(overrides: Record<string, unknown> = {}) {
   return {
@@ -663,6 +670,140 @@ describe('AgendaService', () => {
       );
 
       expect(erro.getStatus()).toBe(403);
+      expect(prisma.agendaEvent.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('agenda pessoal e perfil Financeiro', () => {
+    it('bloqueia Financeiro na agenda geral (list, create, update, complete, remove)', async () => {
+      const erroList = await catchBusinessError(
+        service.list(financeiro, { scope: 'GENERAL' }),
+      );
+      expect(erroList.getStatus()).toBe(403);
+      expect(erroList.code).toBe('FORBIDDEN');
+
+      const erroCreate = await catchBusinessError(
+        service.create(financeiro, {
+          title: 'Reunião geral',
+          starts_at: INICIO,
+          ends_at: FIM,
+          scope: 'GENERAL',
+        }),
+      );
+      expect(erroCreate.getStatus()).toBe(403);
+
+      prisma.agendaEvent.findFirst.mockResolvedValue(
+        evento({ ownerUserId: PARTICIPANT_ID, scope: 'GENERAL' }),
+      );
+      const erroUpdate = await catchBusinessError(
+        service.update(financeiro, EVENTO_ID, { title: 'Editado' }),
+      );
+      expect(erroUpdate.getStatus()).toBe(403);
+
+      const erroComplete = await catchBusinessError(
+        service.complete(financeiro, EVENTO_ID),
+      );
+      expect(erroComplete.getStatus()).toBe(403);
+
+      const erroRemove = await catchBusinessError(
+        service.remove(financeiro, EVENTO_ID),
+      );
+      expect(erroRemove.getStatus()).toBe(403);
+    });
+
+    it('permite Financeiro gerenciar sua própria agenda pessoal sem vazar SSE para outros', async () => {
+      prisma.agendaEvent.findMany.mockResolvedValue([
+        evento({ ownerUserId: PARTICIPANT_ID, scope: 'PERSONAL' }),
+      ]);
+
+      const lista = await service.list(financeiro, { scope: 'PERSONAL' });
+      expect(lista[0]?.scope).toBe('PERSONAL');
+      expect(prisma.agendaEvent.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            tenantId: TENANT_ID,
+            scope: 'PERSONAL',
+            ownerUserId: PARTICIPANT_ID,
+          }),
+        }),
+      );
+
+      const criado = await service.create(financeiro, {
+        title: 'Pagamento fornecedor',
+        starts_at: INICIO,
+        ends_at: FIM,
+        scope: 'PERSONAL',
+        participant_ids: [USER_ID],
+      });
+      expect(criado.scope).toBe('PERSONAL');
+      expect(criado.participants.map((p) => p.id)).toEqual([PARTICIPANT_ID]);
+      expect(realtime.emit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tenantId: TENANT_ID,
+          userId: PARTICIPANT_ID,
+          type: 'agenda.changed',
+        }),
+      );
+
+      prisma.agendaEvent.findFirst.mockResolvedValue(
+        evento({ ownerUserId: PARTICIPANT_ID, scope: 'PERSONAL' }),
+      );
+      await service.update(financeiro, EVENTO_ID, { title: 'Atualizado' });
+      await service.complete(financeiro, EVENTO_ID);
+      await service.remove(financeiro, EVENTO_ID);
+    });
+
+    it('impede usuário comum de visualizar agenda pessoal de outro usuário', async () => {
+      const erro = await catchBusinessError(
+        service.list(vendedor, {
+          scope: 'PERSONAL',
+          owner_user_id: PARTICIPANT_ID,
+        }),
+      );
+      expect(erro.getStatus()).toBe(403);
+      expect(erro.code).toBe('FORBIDDEN');
+    });
+
+    it('Admin lista a própria agenda pessoal por padrão e visualiza a de outros sem poder editar/excluir', async () => {
+      await service.list(administrador, { scope: 'PERSONAL' });
+      expect(prisma.agendaEvent.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            scope: 'PERSONAL',
+            ownerUserId: OUTRO_USUARIO_ID,
+          }),
+        }),
+      );
+
+      prisma.user.findFirst.mockResolvedValueOnce({ id: PARTICIPANT_ID });
+      await service.list(administrador, {
+        scope: 'PERSONAL',
+        owner_user_id: PARTICIPANT_ID,
+      });
+      expect(prisma.agendaEvent.findMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            scope: 'PERSONAL',
+            ownerUserId: PARTICIPANT_ID,
+          }),
+        }),
+      );
+
+      // Admin não pode editar, concluir, reabrir, apagar ou restaurar evento pessoal de outro usuário.
+      prisma.agendaEvent.findFirst.mockResolvedValue(
+        evento({ ownerUserId: USER_ID, scope: 'PERSONAL' }),
+      );
+      for (const acao of [
+        service.update(administrador, EVENTO_ID, { title: 'Invasão' }),
+        service.complete(administrador, EVENTO_ID),
+        service.reopen(administrador, EVENTO_ID),
+        service.remove(administrador, EVENTO_ID),
+        service.restore(administrador, EVENTO_ID),
+      ]) {
+        const erro = await catchBusinessError(acao);
+        expect(erro.getStatus()).toBe(403);
+        expect(erro.code).toBe('FORBIDDEN');
+      }
       expect(prisma.agendaEvent.update).not.toHaveBeenCalled();
     });
   });

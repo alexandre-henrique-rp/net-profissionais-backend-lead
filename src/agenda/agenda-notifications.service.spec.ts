@@ -230,4 +230,34 @@ describe('AgendaNotificationsService', () => {
       }),
     );
   });
+
+  it('bloqueia Financeiro em evento geral e bloqueia Admin em evento pessoal de outro usuário', async () => {
+    const financeiro: AuthUser = {
+      userId: DONO_ID,
+      tenantId: TENANT_ID,
+      role: 'USUARIO',
+      operationalRole: 'FINANCEIRO',
+      sessionId: 'sess-fin',
+    };
+
+    const erroFin = await catchBusinessError(service.get(financeiro, EVENTO_ID));
+    expect(erroFin.getStatus()).toBe(403);
+
+    prisma.agendaEvent.findFirst.mockResolvedValue({
+      id: EVENTO_ID,
+      ownerUserId: DONO_ID,
+      scope: 'PERSONAL',
+      notifyClient: false,
+      participants: [{ userId: DONO_ID }],
+      tenantLead: null,
+    });
+
+    const erroAdminGet = await catchBusinessError(service.get(admin, EVENTO_ID));
+    expect(erroAdminGet.getStatus()).toBe(403);
+
+    const erroAdminUpdate = await catchBusinessError(
+      service.update(admin, EVENTO_ID, { enabled: false }),
+    );
+    expect(erroAdminUpdate.getStatus()).toBe(403);
+  });
 });

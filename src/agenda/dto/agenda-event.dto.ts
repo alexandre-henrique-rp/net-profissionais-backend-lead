@@ -23,6 +23,9 @@ import {
 export const AGENDA_PRIORITIES = ['NORMAL', 'ATENCAO', 'URGENTE'] as const;
 export type AgendaPriorityValue = (typeof AGENDA_PRIORITIES)[number];
 
+export const AGENDA_SCOPES = ['GENERAL', 'PERSONAL'] as const;
+export type AgendaScopeValue = (typeof AGENDA_SCOPES)[number];
+
 export class CreateAgendaEventDto {
   @ApiProperty({ example: 'Reunião com Solar Villa', maxLength: 120 })
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
@@ -62,6 +65,15 @@ export class CreateAgendaEventDto {
   @IsOptional()
   @IsEnum(AGENDA_PRIORITIES)
   priority?: AgendaPriorityValue;
+
+  @ApiPropertyOptional({
+    enum: AGENDA_SCOPES,
+    example: 'GENERAL',
+    description: 'GENERAL = Agenda do Time; PERSONAL = Agenda Pessoal do dono.',
+  })
+  @IsOptional()
+  @IsEnum(AGENDA_SCOPES)
+  scope?: AgendaScopeValue;
 
   @ApiProperty({ example: '2026-11-28T17:00:00.000Z' })
   @IsISO8601()
@@ -137,6 +149,15 @@ export class UpdateAgendaEventDto {
   @IsEnum(AGENDA_PRIORITIES)
   priority?: AgendaPriorityValue;
 
+  @ApiPropertyOptional({
+    enum: AGENDA_SCOPES,
+    example: 'GENERAL',
+    description: 'GENERAL = Agenda do Time; PERSONAL = Agenda Pessoal do dono.',
+  })
+  @IsOptional()
+  @IsEnum(AGENDA_SCOPES)
+  scope?: AgendaScopeValue;
+
   @ApiPropertyOptional({ example: '2026-11-28T17:00:00.000Z' })
   @IsOptional()
   @IsISO8601()
@@ -189,4 +210,23 @@ export class AgendaQueryDto {
   @IsOptional()
   @IsUUID()
   tenant_lead_id?: string;
+
+  @ApiPropertyOptional({
+    enum: AGENDA_SCOPES,
+    example: 'GENERAL',
+    description:
+      'Escopo da listagem: GENERAL (Agenda do Time) ou PERSONAL (Agenda Pessoal).',
+  })
+  @IsOptional()
+  @IsEnum(AGENDA_SCOPES)
+  scope?: AgendaScopeValue;
+
+  @ApiPropertyOptional({
+    example: '22222222-2222-4222-8222-222222222222',
+    description:
+      'Uso exclusivo do Administrador em `scope=PERSONAL` para visualizar a agenda pessoal de outro usuário.',
+  })
+  @IsOptional()
+  @IsUUID()
+  owner_user_id?: string;
 }

@@ -538,4 +538,32 @@ describe('AgendaRemindersService', () => {
       expect(prisma.agendaEvent.update).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe('agenda pessoal', () => {
+    it('envia lembrete de evento pessoal apenas para o dono apontando para /agenda-pessoal', async () => {
+      eventos.push(
+        evento({
+          scope: 'PERSONAL',
+          participants: [{ user: pessoa(ADMIN_ID) }],
+        }),
+      );
+
+      const resultado = await service.scan(AGORA);
+
+      expect(resultado.lembretes).toBe(1);
+      expect(notifications.create).toHaveBeenCalledTimes(1);
+      expect(notifications.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: DONO_ID,
+          link: '/agenda-pessoal',
+        }),
+      );
+      expect(mail.sendAgendaReminder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: 'ana@tenant.test',
+          link: '/agenda-pessoal',
+        }),
+      );
+    });
+  });
 });

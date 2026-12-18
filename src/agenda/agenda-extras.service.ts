@@ -4,6 +4,7 @@ import type { AuthUser } from '../common/auth/auth.types.js';
 import { BusinessException } from '../common/errors/business.exception.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { RealtimeEventsService } from '../realtime/realtime-events.service.js';
+import type { AgendaScopeValue } from './dto/agenda-event.dto.js';
 import type {
   CreateAgendaCommentDto,
   CreateAgendaSubtaskDto,
@@ -124,6 +125,7 @@ export const AGENDA_EXTRAS_ERROR_CODES = {
 interface LoadedAgendaEvent {
   id: string;
   ownerUserId: string;
+  scope?: AgendaScopeValue;
   participants: { userId: string }[];
 }
 
@@ -146,6 +148,8 @@ export class AgendaExtrasService {
       where: { id: eventId, tenantId: user.tenantId, deletedAt: null },
       select: {
         id: true,
+        ownerUserId: true,
+        scope: true,
         description: true,
         location: true,
         videoUrl: true,
@@ -193,6 +197,8 @@ export class AgendaExtrasService {
       );
     }
 
+    this.assertCanView(user, evento);
+
     return {
       event: {
         description: evento.description,
@@ -228,7 +234,12 @@ export class AgendaExtrasService {
       },
     });
 
-    this.emitChanged(user.tenantId, eventId);
+    this.emitChanged(
+      user.tenantId,
+      eventId,
+      evento.scope ?? 'GENERAL',
+      evento.ownerUserId,
+    );
     return toSubtaskResponse(criada);
   }
 
@@ -263,7 +274,12 @@ export class AgendaExtrasService {
       },
     });
 
-    this.emitChanged(user.tenantId, eventId);
+    this.emitChanged(
+      user.tenantId,
+      eventId,
+      evento.scope ?? 'GENERAL',
+      evento.ownerUserId,
+    );
     return toSubtaskResponse(atualizada);
   }
 
@@ -290,17 +306,23 @@ export class AgendaExtrasService {
     }
 
     await this.prisma.agendaEventSubtask.delete({ where: { id: subtaskId } });
-    this.emitChanged(user.tenantId, eventId);
+    this.emitChanged(
+      user.tenantId,
+      eventId,
+      evento.scope ?? 'GENERAL',
+      evento.ownerUserId,
+    );
     return { deleted: true, id: subtaskId };
   }
 
-  /** `POST /agenda/:id/comments` — qualquer usuário do tenant pode comentar na agenda compartilhada. */
+  /** `POST /agenda/:id/comments` — qualquer usuário do tenant pode comentar na agenda compartilhada; na pessoal, só o dono. */
   async createComment(
     user: AuthUser,
     eventId: string,
     dto: CreateAgendaCommentDto,
   ): Promise<AgendaCommentResponse> {
-    await this.loadEvent(user.tenantId, eventId);
+    const evento = await this.loadEvent(user.tenantId, eventId);
+    this.assertCanComment(user, evento);
     const authorName = await this.resolveAuthorName(user.tenantId, user.userId);
 
     const criado = await this.prisma.agendaEventComment.create({
@@ -312,7 +334,12 @@ export class AgendaExtrasService {
       },
     });
 
-    this.emitChanged(user.tenantId, eventId);
+    this.emitChanged(
+      user.tenantId,
+      eventId,
+      evento.scope ?? 'GENERAL',
+      evento.ownerUserId,
+    );
     return toCommentResponse(criado);
   }
 
@@ -337,10 +364,15 @@ export class AgendaExtrasService {
       );
     }
 
-    this.assertCanManageEntry(user, evento.ownerUserId, comentario.userId);
+    this.assertCanManageEntry(user, evento, comentario.userId);
 
     await this.prisma.agendaEventComment.delete({ where: { id: commentId } });
-    this.emitChanged(user.tenantId, eventId);
+    this.emitChanged(
+      user.tenantId,
+      eventId,
+      evento.scope ?? 'GENERAL',
+      evento.ownerUserId,
+    );
     return { deleted: true, id: commentId };
   }
 
@@ -422,7 +454,12 @@ export class AgendaExtrasService {
       },
     });
 
-    this.emitChanged(user.tenantId, eventId);
+    this.emitChanged(
+      user.tenantId,
+      eventId,
+      evento.scope ?? 'GENERAL',
+      evento.ownerUserId,
+    );
     return toAttachmentResponse(anexo);
   }
 
@@ -432,7 +469,8 @@ export class AgendaExtrasService {
     eventId: string,
     attachmentId: string,
   ): Promise<AgendaAttachmentDownload> {
-    await this.loadEvent(user.tenantId, eventId);
+    const evento = await this.loadEvent(user.tenantId, eventId);
+    this.assertCanView(user, evento);
 
     const anexo = await this.prisma.agendaEventAttachment.findFirst({
       where: { id: attachmentId, eventId },
@@ -475,12 +513,17 @@ export class AgendaExtrasService {
       );
     }
 
-    this.assertCanManageEntry(user, evento.ownerUserId, anexo.userId);
+    this.assertCanManageEntry(user, evento, anexo.userId);
 
     await this.prisma.agendaEventAttachment.delete({
       where: { id: attachmentId },
     });
-    this.emitChanged(user.tenantId, eventId);
+    this.emitChanged(
+      user.tenantId,
+      eventId,
+      evento.scope ?? 'GENERAL',
+      evento.ownerUserId,
+    );
     return { deleted: true, id: attachmentId };
   }
 
@@ -493,6 +536,7 @@ export class AgendaExtrasService {
       select: {
         id: true,
         ownerUserId: true,
+        scope: true,
         participants: { select: { userId: true } },
       },
     });
@@ -508,9 +552,79 @@ export class AgendaExtrasService {
     return evento;
   }
 
+  private assertCanView(
+    user: AuthUser,
+    event: { ownerUserId: string; scope?: AgendaScopeValue },
+  ): void {
+    const scope: AgendaScopeValue = event.scope ?? 'GENERAL';
+
+    if (scope === 'GENERAL' && user.operationalRole === 'FINANCEIRO') {
+      throw new BusinessException(
+        403,
+        AGENDA_EXTRAS_ERROR_CODES.forbidden,
+        'O perfil Financeiro não tem acesso à agenda geral.',
+      );
+    }
+
+    if (
+      scope === 'PERSONAL' &&
+      event.ownerUserId !== user.userId &&
+      user.operationalRole !== 'ADMIN'
+    ) {
+      throw new BusinessException(
+        403,
+        AGENDA_EXTRAS_ERROR_CODES.forbidden,
+        'Você não tem permissão para visualizar este agendamento pessoal.',
+      );
+    }
+  }
+
+  private assertCanComment(user: AuthUser, event: LoadedAgendaEvent): void {
+    const scope: AgendaScopeValue = event.scope ?? 'GENERAL';
+
+    if (scope === 'GENERAL' && user.operationalRole === 'FINANCEIRO') {
+      throw new BusinessException(
+        403,
+        AGENDA_EXTRAS_ERROR_CODES.forbidden,
+        'O perfil Financeiro não tem acesso à agenda geral.',
+      );
+    }
+
+    if (scope === 'PERSONAL' && event.ownerUserId !== user.userId) {
+      throw new BusinessException(
+        403,
+        AGENDA_EXTRAS_ERROR_CODES.forbidden,
+        'Você não pode comentar na agenda pessoal de outro usuário.',
+      );
+    }
+  }
+
   private assertCanCollaborate(user: AuthUser, event: LoadedAgendaEvent): void {
-    const isAdmin = user.operationalRole === 'ADMIN';
+    const scope: AgendaScopeValue = event.scope ?? 'GENERAL';
+
+    if (scope === 'GENERAL' && user.operationalRole === 'FINANCEIRO') {
+      throw new BusinessException(
+        403,
+        AGENDA_EXTRAS_ERROR_CODES.forbidden,
+        'O perfil Financeiro não tem acesso à agenda geral.',
+      );
+    }
+
     const isOwner = event.ownerUserId === user.userId;
+
+    if (scope === 'PERSONAL') {
+      if (!isOwner) {
+        throw new BusinessException(
+          403,
+          AGENDA_EXTRAS_ERROR_CODES.forbidden,
+          'Você não pode alterar a agenda pessoal de outro usuário.',
+        );
+      }
+
+      return;
+    }
+
+    const isAdmin = user.operationalRole === 'ADMIN';
     const isParticipant = event.participants.some(
       (participante) => participante.userId === user.userId,
     );
@@ -526,12 +640,34 @@ export class AgendaExtrasService {
 
   private assertCanManageEntry(
     user: AuthUser,
-    eventOwnerUserId: string,
+    event: { ownerUserId: string; scope?: AgendaScopeValue },
     entryUserId: string | null,
   ): void {
+    const scope: AgendaScopeValue = event.scope ?? 'GENERAL';
+
+    if (scope === 'GENERAL' && user.operationalRole === 'FINANCEIRO') {
+      throw new BusinessException(
+        403,
+        AGENDA_EXTRAS_ERROR_CODES.forbidden,
+        'O perfil Financeiro não tem acesso à agenda geral.',
+      );
+    }
+
+    if (scope === 'PERSONAL') {
+      if (event.ownerUserId !== user.userId) {
+        throw new BusinessException(
+          403,
+          AGENDA_EXTRAS_ERROR_CODES.forbidden,
+          'Você não pode alterar a agenda pessoal de outro usuário.',
+        );
+      }
+
+      return;
+    }
+
     const allowed =
       user.operationalRole === 'ADMIN' ||
-      eventOwnerUserId === user.userId ||
+      event.ownerUserId === user.userId ||
       (entryUserId !== null && entryUserId === user.userId);
 
     if (!allowed) {
@@ -555,9 +691,15 @@ export class AgendaExtrasService {
     return pessoa?.name ?? 'Colaborador';
   }
 
-  private emitChanged(tenantId: string, eventId: string): void {
+  private emitChanged(
+    tenantId: string,
+    eventId: string,
+    scope: AgendaScopeValue = 'GENERAL',
+    ownerUserId?: string,
+  ): void {
     this.realtime.emit({
       tenantId,
+      ...(scope === 'PERSONAL' && ownerUserId ? { userId: ownerUserId } : {}),
       type: 'agenda.changed',
       payload: { event_id: eventId },
     });

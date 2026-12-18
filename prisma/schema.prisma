@@ -239,11 +239,19 @@ enum AgendaPriority {
   URGENTE
 }
 
+/// Escopo do agendamento: agenda geral compartilhada do time ou agenda pessoal do dono.
+enum AgendaScope {
+  GENERAL
+  PERSONAL
+}
+
 model AgendaEvent {
   id                 String         @id @default(uuid()) @db.Uuid
   tenantId           String         @db.Uuid
   /// Dono do evento: quem criou e quem pode editar.
   ownerUserId        String         @db.Uuid
+  /// Escopo: GENERAL (Agenda do Time) ou PERSONAL (Agenda Pessoal do dono).
+  scope              AgendaScope    @default(GENERAL)
   /// Lead opcional ao qual o evento se refere.
   tenantLeadId       String?        @db.Uuid
   title              String
@@ -278,6 +286,7 @@ model AgendaEvent {
 
   @@index([tenantId, startsAt])
   @@index([ownerUserId, startsAt])
+  @@index([tenantId, scope, ownerUserId, startsAt])
   @@index([tenantLeadId])
   @@index([deletedAt])
   @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, name: "AgendaEvent_title_trgm_idx")

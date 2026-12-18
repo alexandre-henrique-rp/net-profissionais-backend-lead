@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { AuthUser } from '../common/auth/auth.types.js';
 import { BusinessException } from '../common/errors/business.exception.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import type { AgendaScopeValue } from './dto/agenda-event.dto.js';
 import type { UpdateAgendaNotificationDto } from './dto/agenda-notification.dto.js';
 
 /** Erros de contrato das notificações do evento. */
@@ -27,6 +28,7 @@ export interface AgendaNotificationPreference {
 interface EventoComParticipantes {
   id: string;
   ownerUserId: string;
+  scope?: AgendaScopeValue;
   notifyClient: boolean;
   participants: { userId: string }[];
   tenantLead: { lead: { contacts: { email: string | null }[] } } | null;
@@ -98,6 +100,7 @@ export class AgendaNotificationsService {
       select: {
         id: true,
         ownerUserId: true,
+        scope: true,
         notifyClient: true,
         participants: { select: { userId: true } },
         tenantLead: {
@@ -124,8 +127,31 @@ export class AgendaNotificationsService {
       );
     }
 
-    const isAdmin = user.operationalRole === 'ADMIN';
+    const scope: AgendaScopeValue = evento.scope ?? 'GENERAL';
+
+    if (scope === 'GENERAL' && user.operationalRole === 'FINANCEIRO') {
+      throw new BusinessException(
+        403,
+        AGENDA_NOTIFICATION_ERROR_CODES.forbidden,
+        'O perfil Financeiro não tem acesso à agenda geral.',
+      );
+    }
+
     const isOwner = evento.ownerUserId === user.userId;
+
+    if (scope === 'PERSONAL') {
+      if (!isOwner) {
+        throw new BusinessException(
+          403,
+          AGENDA_NOTIFICATION_ERROR_CODES.forbidden,
+          'Você não pode acessar notificações da agenda pessoal de outro usuário.',
+        );
+      }
+
+      return evento;
+    }
+
+    const isAdmin = user.operationalRole === 'ADMIN';
     const isParticipant = evento.participants.some(
       (participante) => participante.userId === user.userId,
     );

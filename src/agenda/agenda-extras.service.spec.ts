@@ -48,6 +48,14 @@ const admin: AuthUser = {
   sessionId: 'sess-admin',
 };
 
+const financeiro: AuthUser = {
+  userId: TERCEIRO_ID,
+  tenantId: TENANT_ID,
+  role: 'USUARIO',
+  operationalRole: 'FINANCEIRO',
+  sessionId: 'sess-financeiro',
+};
+
 async function catchBusinessError(
   promise: Promise<unknown>,
 ): Promise<BusinessException> {
@@ -386,5 +394,68 @@ describe('AgendaExtrasService', () => {
     );
     expect(erroExclusao.getStatus()).toBe(403);
     expect(sanitizeFileName('a/b/c.png')).toBe('c.png');
+  });
+
+  it('bloqueia Financeiro nos detalhes e mutações de evento geral', async () => {
+    const { service } = createMockSetup();
+
+    const erroDetails = await catchBusinessError(
+      service.getDetails(financeiro, EVENTO_ID),
+    );
+    expect(erroDetails.getStatus()).toBe(403);
+
+    const erroComment = await catchBusinessError(
+      service.createComment(financeiro, EVENTO_ID, { content: 'Olá' }),
+    );
+    expect(erroComment.getStatus()).toBe(403);
+  });
+
+  it('Admin visualiza e baixa anexo de agenda pessoal alheia, mas não pode alterar subtarefas, comentários ou anexos', async () => {
+    const { service, prisma } = createMockSetup();
+    prisma.agendaEvent.findFirst.mockResolvedValue({
+      id: EVENTO_ID,
+      ownerUserId: DONO_ID,
+      scope: 'PERSONAL',
+      participants: [{ userId: DONO_ID }],
+      description: 'Pessoal',
+      location: null,
+      videoUrl: null,
+      subtasks: [],
+      comments: [],
+      attachments: [],
+    });
+
+    await expect(service.getDetails(admin, EVENTO_ID)).resolves.toMatchObject({
+      event: { description: 'Pessoal' },
+    });
+
+    await expect(
+      service.downloadAttachment(admin, EVENTO_ID, 'att-1'),
+    ).resolves.toMatchObject({ fileName: 'proposta.pdf' });
+
+    for (const acao of [
+      service.createSubtask(admin, EVENTO_ID, { title: 'Sub' }),
+      service.updateSubtask(admin, EVENTO_ID, 'sub-1', { completed: true }),
+      service.deleteSubtask(admin, EVENTO_ID, 'sub-1'),
+      service.createComment(admin, EVENTO_ID, { content: 'Comentário' }),
+      service.deleteComment(admin, EVENTO_ID, 'cmt-1'),
+      service.uploadAttachment(admin, EVENTO_ID, {
+        originalname: 'doc.pdf',
+        mimetype: 'application/pdf',
+        size: 10,
+        buffer: Buffer.from('%PDF'),
+      }),
+      service.deleteAttachment(admin, EVENTO_ID, 'att-1'),
+    ]) {
+      const erro = await catchBusinessError(acao);
+      expect(erro.getStatus()).toBe(403);
+      expect(erro.code).toBe('FORBIDDEN');
+    }
+
+    // Outro usuário não-Admin não pode sequer ver os detalhes da agenda pessoal alheia.
+    const erroTerceiro = await catchBusinessError(
+      service.getDetails(terceiro, EVENTO_ID),
+    );
+    expect(erroTerceiro.getStatus()).toBe(403);
   });
 });

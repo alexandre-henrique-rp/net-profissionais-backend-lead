@@ -73,7 +73,7 @@ export class AgendaController {
   }
 
   @Get('people')
-  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR')
   @ApiOperation({
     summary: 'Diretório do time com a cor de cada pessoa',
     description:

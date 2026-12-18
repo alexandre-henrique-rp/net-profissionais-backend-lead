@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
+  AgendaScope,
   CompanySize,
   InvoiceStatus,
   LeadSpecialDateType,
@@ -541,5 +542,29 @@ describe('schema Prisma do MVP', () => {
     // A exclusão da corporação continua levando tudo junto.
     expect(metas).toContain('"SalesGoal_tenantId_fkey"');
     expect(pagamento).toContain('"CommissionPayout_tenantId_fkey"');
+  });
+
+  it('declara o escopo da agenda (GENERAL/PERSONAL) no schema e na migration 202612180001', () => {
+    expect(AgendaScope).toEqual({
+      GENERAL: 'GENERAL',
+      PERSONAL: 'PERSONAL',
+    });
+
+    const blocoAgenda = blocoDoSchema('AgendaEvent');
+    expect(blocoAgenda).toMatch(/scope\s+AgendaScope\s+@default\(GENERAL\)/);
+    expect(blocoAgenda).toMatch(
+      /@@index\(\[tenantId, scope, ownerUserId, startsAt\]\)/,
+    );
+
+    const migEscopo = migrationDaPasta('202612180001_agenda_event_scope');
+    expect(migEscopo).toContain(
+      `CREATE TYPE "AgendaScope" AS ENUM ('GENERAL', 'PERSONAL');`,
+    );
+    expect(migEscopo).toContain(
+      `ALTER TABLE "AgendaEvent" ADD COLUMN "scope" "AgendaScope" NOT NULL DEFAULT 'GENERAL';`,
+    );
+    expect(migEscopo).toContain(
+      `CREATE INDEX "AgendaEvent_tenantId_scope_ownerUserId_startsAt_idx"`,
+    );
   });
 });

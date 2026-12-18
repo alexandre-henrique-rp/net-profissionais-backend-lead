@@ -27,6 +27,8 @@ export interface SearchAgendaResult {
   title: string;
   starts_at: Date;
   owner_name: string;
+  scope: 'GENERAL' | 'PERSONAL';
+  owner_user_id: string;
 }
 
 /** Tarefa encontrada, com a página para o link. */
@@ -204,19 +206,31 @@ export class SearchService {
     term: string,
     limit: number,
   ): Promise<SearchAgendaResult[]> {
+    const scopeFilter: Prisma.AgendaEventWhereInput =
+      user.operationalRole === 'FINANCEIRO'
+        ? { scope: 'PERSONAL', ownerUserId: user.userId }
+        : user.operationalRole === 'ADMIN'
+          ? {}
+          : {
+              OR: [
+                { scope: 'GENERAL' },
+                { scope: 'PERSONAL', ownerUserId: user.userId },
+              ],
+            };
+
     const rows = await this.prisma.agendaEvent.findMany({
       where: {
-        // A agenda é compartilhada: todo mundo vê os eventos da corporação, e a
-        // busca acompanha a tela. Só o tenant limita — dado pessoal não cruza
-        // corporações.
         tenantId: user.tenantId,
         deletedAt: null,
+        ...scopeFilter,
         title: { contains: term, mode: 'insensitive' },
       },
       select: {
         id: true,
         title: true,
         startsAt: true,
+        scope: true,
+        ownerUserId: true,
         owner: { select: { name: true } },
       },
       orderBy: { startsAt: 'asc' },
@@ -228,6 +242,8 @@ export class SearchService {
       title: row.title,
       starts_at: row.startsAt,
       owner_name: row.owner.name,
+      scope: row.scope ?? 'GENERAL',
+      owner_user_id: row.ownerUserId,
     }));
   }
 

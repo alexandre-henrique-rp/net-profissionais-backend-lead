@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { RealtimeEventsService } from '../realtime/realtime-events.service.js';
 import type {
   AgendaQueryDto,
+  AgendaScopeValue,
   CreateAgendaEventDto,
   UpdateAgendaEventDto,
 } from './dto/agenda-event.dto.js';
@@ -60,6 +61,7 @@ const AGENDA_EVENT_INCLUDE = {
 /** Projeção enxuta para a listagem da agenda (`GET /agenda`): só o que os cards usam. */
 const AGENDA_EVENT_LIST_SELECT = {
   id: true,
+  scope: true,
   title: true,
   description: true,
   priority: true,
@@ -85,6 +87,7 @@ const AGENDA_EVENT_LIST_SELECT = {
 /** Item resumido devolvido por `GET /agenda` (campos completos vão em `/details`). */
 export interface AgendaEventSummaryResponse {
   id: string;
+  scope: AgendaScopeValue;
   title: string;
   description: string | null;
   priority: 'NORMAL' | 'ATENCAO' | 'URGENTE';
@@ -102,6 +105,7 @@ export interface AgendaEventSummaryResponse {
 /** Evento da agenda como a tela a exibe. */
 export interface AgendaEventResponse {
   id: string;
+  scope: AgendaScopeValue;
   title: string;
   description: string | null;
   location: string | null;
@@ -135,6 +139,7 @@ export const AGENDA_ERROR_CODES = {
   completedLocked: 'EVENT_COMPLETED',
   invalidParticipants: 'INVALID_PARTICIPANTS',
   leadNotFound: 'LEAD_NOT_FOUND',
+  userNotFound: 'USER_NOT_FOUND',
 } as const;
 
 /**
@@ -151,15 +156,52 @@ export class AgendaService {
     private readonly realtime: RealtimeEventsService,
   ) {}
 
-  /** `GET /agenda` — eventos do tenant no intervalo (todos os usuários veem). */
+  /** `GET /agenda` — eventos do período no escopo pedido (`GENERAL` ou `PERSONAL`). */
   async list(
     user: AuthUser,
     query: AgendaQueryDto,
   ): Promise<AgendaEventSummaryResponse[]> {
+    const scope: AgendaScopeValue = query.scope ?? 'GENERAL';
+    this.assertCanAccessScope(user, scope);
+
     const where: Record<string, unknown> = {
       tenantId: user.tenantId,
       deletedAt: null,
+      scope,
     };
+
+    if (scope === 'PERSONAL') {
+      if (user.operationalRole === 'ADMIN') {
+        const targetOwnerId = query.owner_user_id ?? user.userId;
+
+        if (targetOwnerId !== user.userId) {
+          const alvo = await this.prisma.user.findFirst({
+            where: { id: targetOwnerId, tenantId: user.tenantId },
+            select: { id: true },
+          });
+
+          if (!alvo) {
+            throw new BusinessException(
+              404,
+              AGENDA_ERROR_CODES.userNotFound,
+              'Usuário não encontrado nesta corporação.',
+            );
+          }
+        }
+
+        where.ownerUserId = targetOwnerId;
+      } else {
+        if (query.owner_user_id && query.owner_user_id !== user.userId) {
+          throw new BusinessException(
+            403,
+            AGENDA_ERROR_CODES.forbidden,
+            'Você só pode visualizar a sua própria agenda pessoal.',
+          );
+        }
+
+        where.ownerUserId = user.userId;
+      }
+    }
 
     if (query.from || query.to) {
       where.startsAt = {
@@ -237,6 +279,9 @@ export class AgendaService {
     user: AuthUser,
     dto: CreateAgendaEventDto,
   ): Promise<AgendaEventResponse> {
+    const scope: AgendaScopeValue = dto.scope ?? 'GENERAL';
+    this.assertCanAccessScope(user, scope);
+
     const inicio = new Date(dto.starts_at);
     const fim = new Date(dto.ends_at);
 
@@ -247,16 +292,20 @@ export class AgendaService {
     }
 
     const cor = await this.ensureColor(user);
-    const participantIds = await this.resolveParticipantIds(
-      user.tenantId,
-      user.userId,
-      dto.participant_ids ?? [],
-    );
+    const participantIds =
+      scope === 'PERSONAL'
+        ? [user.userId]
+        : await this.resolveParticipantIds(
+            user.tenantId,
+            user.userId,
+            dto.participant_ids ?? [],
+          );
 
     const evento = await this.prisma.agendaEvent.create({
       data: {
         tenantId: user.tenantId,
         ownerUserId: user.userId,
+        scope,
         tenantLeadId: dto.tenant_lead_id ?? null,
         title: dto.title,
         description: dto.description || null,
@@ -275,19 +324,20 @@ export class AgendaService {
 
     const resposta = toAgendaEventResponse(evento);
 
-    this.emitirMudanca(user.tenantId, resposta);
+    this.emitirMudanca(user.tenantId, resposta, scope, user.userId);
 
     return resposta;
   }
 
-  /** `PATCH /agenda/:id` — só o dono do evento (ou o Admin) edita. */
+  /** `PATCH /agenda/:id` — só o dono do evento (ou o Admin na agenda geral) edita. */
   async update(
     user: AuthUser,
     id: string,
     dto: UpdateAgendaEventDto,
   ): Promise<AgendaEventResponse> {
     const evento = await this.findEvent(id, user.tenantId);
-    this.assertCanEdit(user, evento.ownerUserId);
+    const scope: AgendaScopeValue = evento.scope ?? 'GENERAL';
+    this.assertCanEditEvent(user, evento);
 
     const inicio = dto.starts_at ? new Date(dto.starts_at) : evento.startsAt;
     const fim = dto.ends_at ? new Date(dto.ends_at) : evento.endsAt;
@@ -311,13 +361,15 @@ export class AgendaService {
     }
 
     const participantIds =
-      dto.participant_ids !== undefined
-        ? await this.resolveParticipantIds(
-            user.tenantId,
-            evento.ownerUserId,
-            dto.participant_ids,
-          )
-        : undefined;
+      scope === 'PERSONAL'
+        ? undefined
+        : dto.participant_ids !== undefined
+          ? await this.resolveParticipantIds(
+              user.tenantId,
+              evento.ownerUserId,
+              dto.participant_ids,
+            )
+          : undefined;
 
     const atualizado = await this.prisma.agendaEvent.update({
       where: { id },
@@ -351,7 +403,7 @@ export class AgendaService {
 
     const resposta = toAgendaEventResponse(atualizado);
 
-    this.emitirMudanca(user.tenantId, resposta);
+    this.emitirMudanca(user.tenantId, resposta, scope, evento.ownerUserId);
 
     return resposta;
   }
@@ -359,26 +411,39 @@ export class AgendaService {
   /** `POST /agenda/:id/complete` — marca como concluído (idempotente). */
   async complete(user: AuthUser, id: string): Promise<AgendaEventResponse> {
     const evento = await this.findEvent(id, user.tenantId);
-    this.assertCanEdit(user, evento.ownerUserId);
+    this.assertCanEditEvent(user, evento);
 
-    return this.gravarConclusao(user, id, evento.completedAt ?? new Date());
+    return this.gravarConclusao(
+      user,
+      id,
+      evento.completedAt ?? new Date(),
+      evento.scope ?? 'GENERAL',
+      evento.ownerUserId,
+    );
   }
 
   /** `POST /agenda/:id/reopen` — desfaz a conclusão. */
   async reopen(user: AuthUser, id: string): Promise<AgendaEventResponse> {
     const evento = await this.findEvent(id, user.tenantId);
-    this.assertCanEdit(user, evento.ownerUserId);
+    this.assertCanEditEvent(user, evento);
 
-    return this.gravarConclusao(user, id, null);
+    return this.gravarConclusao(
+      user,
+      id,
+      null,
+      evento.scope ?? 'GENERAL',
+      evento.ownerUserId,
+    );
   }
 
-  /** `DELETE /agenda/:id` — só o dono do evento (ou o Admin) apaga. */
+  /** `DELETE /agenda/:id` — só o dono do evento (ou o Admin na agenda geral) apaga. */
   async remove(
     user: AuthUser,
     id: string,
   ): Promise<{ deleted: true; id: string }> {
     const evento = await this.findEvent(id, user.tenantId);
-    this.assertCanEdit(user, evento.ownerUserId);
+    const scope: AgendaScopeValue = evento.scope ?? 'GENERAL';
+    this.assertCanEditEvent(user, evento);
 
     // Exclusão lógica: o evento some da agenda e o "Desfazer" o devolve.
     await this.prisma.agendaEvent.update({
@@ -388,6 +453,7 @@ export class AgendaService {
 
     this.realtime.emit({
       tenantId: user.tenantId,
+      ...(scope === 'PERSONAL' ? { userId: evento.ownerUserId } : {}),
       type: 'agenda.changed',
       payload: { id, deleted: true },
     });
@@ -409,7 +475,8 @@ export class AgendaService {
       );
     }
 
-    this.assertCanEdit(user, evento.ownerUserId);
+    const scope: AgendaScopeValue = evento.scope ?? 'GENERAL';
+    this.assertCanEditEvent(user, evento);
 
     const restaurado = await this.prisma.agendaEvent.update({
       where: { id },
@@ -419,7 +486,7 @@ export class AgendaService {
 
     const resposta = toAgendaEventResponse(restaurado);
 
-    this.emitirMudanca(user.tenantId, resposta);
+    this.emitirMudanca(user.tenantId, resposta, scope, evento.ownerUserId);
 
     return resposta;
   }
@@ -429,12 +496,17 @@ export class AgendaService {
   /**
    * Publica a mudança no barramento de tempo real.
    *
-   * O outro usuário da agenda recebe o evento e invalida a consulta — a tela
-   * se atualiza sem recarregar (AC-273).
+   * Eventos pessoais vão direcionados ao dono (ADR-008) sem broadcast geral.
    */
-  private emitirMudanca(tenantId: string, evento: AgendaEventResponse): void {
+  private emitirMudanca(
+    tenantId: string,
+    evento: AgendaEventResponse,
+    scope: AgendaScopeValue,
+    ownerUserId: string,
+  ): void {
     this.realtime.emit({
       tenantId,
+      ...(scope === 'PERSONAL' ? { userId: ownerUserId } : {}),
       type: 'agenda.changed',
       payload: evento,
     });
@@ -444,6 +516,8 @@ export class AgendaService {
     user: AuthUser,
     id: string,
     completedAt: Date | null,
+    scope: AgendaScopeValue,
+    ownerUserId: string,
   ): Promise<AgendaEventResponse> {
     const atualizado = await this.prisma.agendaEvent.update({
       where: { id },
@@ -453,7 +527,7 @@ export class AgendaService {
 
     const resposta = toAgendaEventResponse(atualizado);
 
-    this.emitirMudanca(user.tenantId, resposta);
+    this.emitirMudanca(user.tenantId, resposta, scope, ownerUserId);
 
     return resposta;
   }
@@ -474,9 +548,41 @@ export class AgendaService {
     return evento;
   }
 
-  /** O evento é do dono ou o usuário é Administrador. */
-  private assertCanEdit(user: AuthUser, ownerUserId: string): void {
-    if (user.operationalRole === 'ADMIN' || ownerUserId === user.userId) {
+  /** Financeiro não acessa a agenda geral do time (usa a agenda pessoal). */
+  private assertCanAccessScope(user: AuthUser, scope: AgendaScopeValue): void {
+    if (scope === 'GENERAL' && user.operationalRole === 'FINANCEIRO') {
+      throw new BusinessException(
+        403,
+        AGENDA_ERROR_CODES.forbidden,
+        'O perfil Financeiro não tem acesso à agenda geral. Use a sua agenda pessoal.',
+      );
+    }
+  }
+
+  /**
+   * Na agenda pessoal, somente o dono pode editar/excluir (nem o Admin altera
+   * a agenda pessoal de outro usuário). Na agenda geral, dono ou Admin.
+   */
+  private assertCanEditEvent(
+    user: AuthUser,
+    evento: { ownerUserId: string; scope?: AgendaScopeValue },
+  ): void {
+    const scope: AgendaScopeValue = evento.scope ?? 'GENERAL';
+    this.assertCanAccessScope(user, scope);
+
+    if (scope === 'PERSONAL') {
+      if (evento.ownerUserId !== user.userId) {
+        throw new BusinessException(
+          403,
+          AGENDA_ERROR_CODES.forbidden,
+          'Você não pode alterar eventos da agenda pessoal de outro usuário.',
+        );
+      }
+
+      return;
+    }
+
+    if (user.operationalRole === 'ADMIN' || evento.ownerUserId === user.userId) {
       return;
     }
 
@@ -582,6 +688,7 @@ export class AgendaService {
 /** Evento do Prisma → evento como a tela a exibe. */
 function toAgendaEventResponse(evento: {
   id: string;
+  scope?: AgendaScopeValue;
   title: string;
   description: string | null;
   location: string | null;
@@ -608,6 +715,7 @@ function toAgendaEventResponse(evento: {
 }): AgendaEventResponse {
   return {
     id: evento.id,
+    scope: evento.scope ?? 'GENERAL',
     title: evento.title,
     description: evento.description,
     location: evento.location,
@@ -639,6 +747,7 @@ function toAgendaEventResponse(evento: {
 /** Projeção enxuta da listagem → formato resumido dos cards. */
 function toAgendaEventListResponse(evento: {
   id: string;
+  scope?: AgendaScopeValue;
   title: string;
   description: string | null;
   priority: 'NORMAL' | 'ATENCAO' | 'URGENTE';
@@ -656,6 +765,7 @@ function toAgendaEventListResponse(evento: {
 }): AgendaEventSummaryResponse {
   return {
     id: evento.id,
+    scope: evento.scope ?? 'GENERAL',
     title: evento.title,
     description: evento.description,
     priority: evento.priority,
