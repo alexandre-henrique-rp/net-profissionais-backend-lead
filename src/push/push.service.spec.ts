@@ -154,6 +154,7 @@ describe('PushService', () => {
         }),
       );
       expect(aparelho.id).toBe(SUB_ID);
+      expect(aparelho.endpoint).toBe(ENDPOINT);
     });
 
     it('lista só os aparelhos da pessoa, com a última entrega @spec:AC-335', async () => {
@@ -165,6 +166,7 @@ describe('PushService', () => {
         }),
       );
       expect(aparelhos).toHaveLength(1);
+      expect(aparelhos[0].endpoint).toBe(ENDPOINT);
       expect(aparelhos[0].last_delivery).toMatchObject({
         status: 'SENT',
         http_status: 201,

@@ -51,6 +51,7 @@ export const PUSH_ERROR_CODES = {
 /** Aparelho como a tela exibe. */
 export interface PushDeviceResponse {
   id: string;
+  endpoint: string;
   platform: string;
   user_agent: string | null;
   created_at: Date;
@@ -153,6 +154,7 @@ export class PushService {
 
     return {
       id: assinatura.id,
+      endpoint: assinatura.endpoint,
       platform: assinatura.platform,
       user_agent: assinatura.userAgent,
       created_at: assinatura.createdAt,
@@ -195,6 +197,7 @@ export class PushService {
 
     return assinaturas.map((assinatura) => ({
       id: assinatura.id,
+      endpoint: assinatura.endpoint,
       platform: assinatura.platform,
       user_agent: assinatura.userAgent,
       created_at: assinatura.createdAt,
