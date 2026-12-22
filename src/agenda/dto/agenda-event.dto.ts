@@ -5,6 +5,7 @@ import {
   IsArray,
   IsBoolean,
   IsEnum,
+  IsIn,
   IsISO8601,
   IsOptional,
   IsString,
@@ -25,6 +26,13 @@ export type AgendaPriorityValue = (typeof AGENDA_PRIORITIES)[number];
 
 export const AGENDA_SCOPES = ['GENERAL', 'PERSONAL'] as const;
 export type AgendaScopeValue = (typeof AGENDA_SCOPES)[number];
+
+/** Tipos do agendamento: cada um tem um ícone no card (não mexe na prioridade). */
+export const AGENDA_KINDS = ['EVENTO', 'CONTATO', 'SUPORTE', 'LEMBRETE'] as const;
+export type AgendaKindValue = (typeof AGENDA_KINDS)[number];
+
+/** Intervalos aceitos do lembrete repetitivo até concluir (minutos). */
+export const AGENDA_REMINDER_INTERVALS = [5, 10, 15, 30] as const;
 
 export class CreateAgendaEventDto {
   @ApiProperty({ example: 'Reunião com Solar Villa', maxLength: 120 })
@@ -65,6 +73,26 @@ export class CreateAgendaEventDto {
   @IsOptional()
   @IsEnum(AGENDA_PRIORITIES)
   priority?: AgendaPriorityValue;
+
+  @ApiPropertyOptional({
+    enum: AGENDA_KINDS,
+    example: 'EVENTO',
+    description: 'Tipo do agendamento (ícone do card). Ausente = EVENTO.',
+  })
+  @IsOptional()
+  @IsEnum(AGENDA_KINDS)
+  kind?: AgendaKindValue;
+
+  @ApiPropertyOptional({
+    enum: AGENDA_REMINDER_INTERVALS,
+    nullable: true,
+    example: 10,
+    description:
+      'Lembrete repetitivo até concluir: intervalo em minutos (5/10/15/30). Ausente ou null = desligado.',
+  })
+  @IsOptional()
+  @IsIn(AGENDA_REMINDER_INTERVALS)
+  reminder_interval_minutes?: number | null;
 
   @ApiPropertyOptional({
     enum: AGENDA_SCOPES,
@@ -148,6 +176,26 @@ export class UpdateAgendaEventDto {
   @IsOptional()
   @IsEnum(AGENDA_PRIORITIES)
   priority?: AgendaPriorityValue;
+
+  @ApiPropertyOptional({
+    enum: AGENDA_KINDS,
+    example: 'EVENTO',
+    description: 'Tipo do agendamento (ícone do card).',
+  })
+  @IsOptional()
+  @IsEnum(AGENDA_KINDS)
+  kind?: AgendaKindValue;
+
+  @ApiPropertyOptional({
+    enum: AGENDA_REMINDER_INTERVALS,
+    nullable: true,
+    example: 10,
+    description:
+      'Lembrete repetitivo até concluir: intervalo em minutos (5/10/15/30); null desliga.',
+  })
+  @IsOptional()
+  @IsIn(AGENDA_REMINDER_INTERVALS)
+  reminder_interval_minutes?: number | null;
 
   @ApiPropertyOptional({
     enum: AGENDA_SCOPES,

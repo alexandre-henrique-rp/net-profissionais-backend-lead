@@ -239,6 +239,14 @@ enum AgendaPriority {
   URGENTE
 }
 
+/// Tipo do agendamento: define o ícone do card (não altera a prioridade).
+enum AgendaKind {
+  EVENTO
+  CONTATO
+  SUPORTE
+  LEMBRETE
+}
+
 /// Escopo do agendamento: agenda geral compartilhada do time ou agenda pessoal do dono.
 enum AgendaScope {
   GENERAL
@@ -260,8 +268,14 @@ model AgendaEvent {
   /// Link HTTP/HTTPS opcional da videoconferência.
   videoUrl           String?        @db.VarChar(500)
   priority           AgendaPriority @default(NORMAL)
+  /// Tipo do agendamento (ícone do card). Padrão: EVENTO (calendário).
+  kind               AgendaKind     @default(EVENTO)
   startsAt           DateTime
   endsAt             DateTime
+  /// Lembrete repetitivo até concluir: intervalo em minutos (5/10/15/30); nulo = desligado.
+  reminderIntervalMinutes Int?
+  /// Próximo instante em que o lembrete repetitivo deve disparar; nulo = nada agendado.
+  nextReminderAt     DateTime?
   /// Início do evento para o qual o lembrete de 30 min já disparou (dedup).
   reminded30StartsAt DateTime?
   /// Início do evento para o qual o lembrete de 5 min já disparou (dedup).
@@ -289,6 +303,7 @@ model AgendaEvent {
   @@index([tenantId, scope, ownerUserId, startsAt])
   @@index([tenantLeadId])
   @@index([deletedAt])
+  @@index([nextReminderAt])
   @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, name: "AgendaEvent_title_trgm_idx")
 }
 

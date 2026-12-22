@@ -807,4 +807,234 @@ describe('AgendaService', () => {
       expect(prisma.agendaEvent.update).not.toHaveBeenCalled();
     });
   });
+
+  describe('tipo do agendamento', () => {
+    it('grava o kind na criação, usa EVENTO como padrão e permite editar @spec:AC-495', async () => {
+      const criado = await service.create(vendedor, {
+        title: 'Ligar para cliente',
+        starts_at: INICIO,
+        ends_at: FIM,
+        kind: 'CONTATO',
+      });
+
+      expect(prisma.agendaEvent.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ kind: 'CONTATO' }),
+        }),
+      );
+      expect(criado.kind).toBe('CONTATO');
+
+      await service.create(vendedor, {
+        title: 'Reunião comum',
+        starts_at: INICIO,
+        ends_at: FIM,
+      });
+      const chamadaPadrao = prisma.agendaEvent.create.mock.calls[1][0] as {
+        data: Record<string, unknown>;
+      };
+      expect(chamadaPadrao.data.kind).toBe('EVENTO');
+
+      prisma.agendaEvent.update.mockResolvedValueOnce(
+        evento({ kind: 'SUPORTE' }),
+      );
+      const editado = await service.update(vendedor, EVENTO_ID, {
+        kind: 'SUPORTE',
+      });
+      expect(prisma.agendaEvent.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ kind: 'SUPORTE' }),
+        }),
+      );
+      expect(editado.kind).toBe('SUPORTE');
+    });
+
+    it('lista e detalha o kind e o intervalo de lembrete @spec:AC-508', async () => {
+      prisma.agendaEvent.findMany.mockResolvedValueOnce([
+        evento({ kind: 'LEMBRETE', reminderIntervalMinutes: 15 }),
+      ]);
+
+      const lista = await service.list(vendedor, {
+        from: '2026-11-24T00:00:00.000Z',
+        to: '2026-11-29T00:00:00.000Z',
+      });
+
+      expect(lista[0]).toMatchObject({
+        kind: 'LEMBRETE',
+        reminder_interval_minutes: 15,
+      });
+
+      prisma.agendaEvent.update.mockResolvedValueOnce(
+        evento({ kind: 'CONTATO', reminderIntervalMinutes: 30 }),
+      );
+      const resposta = await service.update(vendedor, EVENTO_ID, {
+        kind: 'CONTATO',
+      });
+
+      expect(resposta).toMatchObject({
+        kind: 'CONTATO',
+        reminder_interval_minutes: 30,
+      });
+    });
+
+    it('evento legado sem kind na resposta cai em EVENTO @spec:AC-500', async () => {
+      prisma.agendaEvent.findMany.mockResolvedValueOnce([evento()]);
+
+      const lista = await service.list(vendedor, {
+        from: '2026-11-24T00:00:00.000Z',
+        to: '2026-11-29T00:00:00.000Z',
+      });
+
+      expect(lista[0].kind).toBe('EVENTO');
+      expect(lista[0].reminder_interval_minutes).toBeNull();
+    });
+  });
+
+  describe('lembrete repetitivo até concluir', () => {
+    const INICIO_FUTURO = '2099-11-28T17:00:00.000Z';
+    const FIM_FUTURO = '2099-11-28T18:00:00.000Z';
+
+    it('cria com intervalo e agenda o primeiro disparo em startsAt @spec:AC-502', async () => {
+      const criado = await service.create(vendedor, {
+        title: 'Ligar para cliente',
+        starts_at: INICIO_FUTURO,
+        ends_at: FIM_FUTURO,
+        reminder_interval_minutes: 10,
+      });
+
+      expect(prisma.agendaEvent.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            reminderIntervalMinutes: 10,
+            nextReminderAt: new Date(INICIO_FUTURO),
+          }),
+        }),
+      );
+      expect(criado.reminder_interval_minutes).toBe(10);
+
+      await service.create(vendedor, {
+        title: 'Sem lembrete',
+        starts_at: INICIO_FUTURO,
+        ends_at: FIM_FUTURO,
+      });
+      const semIntervalo = prisma.agendaEvent.create.mock.calls[1][0] as {
+        data: Record<string, unknown>;
+      };
+      expect(semIntervalo.data.reminderIntervalMinutes).toBeNull();
+      expect(semIntervalo.data.nextReminderAt).toBeNull();
+    });
+
+    it('ao mudar horário ou intervalo recalcula o próximo disparo @spec:AC-503', async () => {
+      prisma.agendaEvent.findFirst.mockResolvedValue(
+        evento({
+          reminderIntervalMinutes: 10,
+          nextReminderAt: new Date(INICIO),
+          startsAt: new Date(INICIO_FUTURO),
+          endsAt: new Date(FIM_FUTURO),
+        }),
+      );
+
+      await service.update(vendedor, EVENTO_ID, {
+        starts_at: '2099-12-01T17:00:00.000Z',
+        ends_at: '2099-12-01T18:00:00.000Z',
+      });
+
+      expect(prisma.agendaEvent.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            nextReminderAt: new Date('2099-12-01T17:00:00.000Z'),
+          }),
+        }),
+      );
+
+      await service.update(vendedor, EVENTO_ID, {
+        reminder_interval_minutes: 30,
+      });
+      const chamadaIntervalo = prisma.agendaEvent.update.mock.calls.at(
+        -1,
+      )?.[0] as { data: Record<string, unknown> };
+      expect(chamadaIntervalo.data.reminderIntervalMinutes).toBe(30);
+      expect(chamadaIntervalo.data.nextReminderAt).toEqual(
+        new Date(INICIO_FUTURO),
+      );
+    });
+
+    it('desligar o lembrete repetitivo limpa o próximo disparo @spec:AC-503', async () => {
+      prisma.agendaEvent.findFirst.mockResolvedValue(
+        evento({
+          reminderIntervalMinutes: 10,
+          nextReminderAt: new Date(INICIO_FUTURO),
+          startsAt: new Date(INICIO_FUTURO),
+          endsAt: new Date(FIM_FUTURO),
+        }),
+      );
+
+      await service.update(vendedor, EVENTO_ID, {
+        reminder_interval_minutes: null,
+      });
+
+      expect(prisma.agendaEvent.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            reminderIntervalMinutes: null,
+            nextReminderAt: null,
+          }),
+        }),
+      );
+    });
+
+    it('concluir limpa o próximo disparo e reabrir reagenda @spec:AC-504', async () => {
+      prisma.agendaEvent.findFirst.mockResolvedValue(
+        evento({
+          reminderIntervalMinutes: 15,
+          nextReminderAt: new Date(INICIO),
+          startsAt: new Date(INICIO_FUTURO),
+          endsAt: new Date(FIM_FUTURO),
+        }),
+      );
+
+      await service.complete(vendedor, EVENTO_ID);
+
+      expect(prisma.agendaEvent.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ nextReminderAt: null }),
+        }),
+      );
+
+      await service.reopen(vendedor, EVENTO_ID);
+
+      expect(prisma.agendaEvent.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            completedAt: null,
+            nextReminderAt: new Date(INICIO_FUTURO),
+          }),
+        }),
+      );
+    });
+
+    it('reabrir evento já iniciado reagenda para agora @spec:AC-504', async () => {
+      const inicioPassado = new Date('2020-01-01T12:00:00.000Z');
+      prisma.agendaEvent.findFirst.mockResolvedValue(
+        evento({
+          reminderIntervalMinutes: 5,
+          nextReminderAt: null,
+          startsAt: inicioPassado,
+        }),
+      );
+
+      const antes = Date.now();
+      await service.reopen(vendedor, EVENTO_ID);
+      const chamada = prisma.agendaEvent.update.mock.calls.at(-1)?.[0] as {
+        data: { nextReminderAt: Date };
+      };
+
+      expect(chamada.data.nextReminderAt).toBeInstanceOf(Date);
+      expect(chamada.data.nextReminderAt.getTime()).toBeGreaterThanOrEqual(
+        antes,
+      );
+      expect(chamada.data.nextReminderAt.getTime()).toBeLessThanOrEqual(
+        Date.now(),
+      );
+    });
+  });
 });

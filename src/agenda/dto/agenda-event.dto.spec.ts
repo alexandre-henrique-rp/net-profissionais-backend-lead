@@ -80,3 +80,74 @@ describe('CreateAgendaEventDto', () => {
     ]);
   });
 });
+
+describe('tipo do agendamento no DTO', () => {
+  it.each(['EVENTO', 'CONTATO', 'SUPORTE', 'LEMBRETE'])(
+    'aceita kind válido: %s @spec:AC-495',
+    async (kind) => {
+      const dto = plainToInstance(CreateAgendaEventDto, {
+        title: 'Reunião com Solar Villa',
+        starts_at: '2026-11-28T17:00:00.000Z',
+        ends_at: '2026-11-28T18:00:00.000Z',
+        kind,
+      });
+
+      expect(await validate(dto)).toEqual([]);
+    },
+  );
+
+  it('recusa kind inválido na criação e na edição @spec:AC-496', async () => {
+    const criacao = plainToInstance(CreateAgendaEventDto, {
+      title: 'Reunião com Solar Villa',
+      starts_at: '2026-11-28T17:00:00.000Z',
+      ends_at: '2026-11-28T18:00:00.000Z',
+      kind: 'OUTRO',
+    });
+    expect(await validate(criacao)).toEqual([
+      expect.objectContaining({ property: 'kind' }),
+    ]);
+
+    const edicao = plainToInstance(UpdateAgendaEventDto, { kind: 'OUTRO' });
+    expect(await validate(edicao)).toEqual([
+      expect.objectContaining({ property: 'kind' }),
+    ]);
+  });
+});
+
+describe('intervalo do lembrete repetitivo no DTO', () => {
+  it.each([5, 10, 15, 30, null])(
+    'aceita reminder_interval_minutes: %s @spec:AC-501',
+    async (intervalo) => {
+      const dto = plainToInstance(CreateAgendaEventDto, {
+        title: 'Ligar para cliente',
+        starts_at: '2026-11-28T17:00:00.000Z',
+        ends_at: '2026-11-28T18:00:00.000Z',
+        reminder_interval_minutes: intervalo,
+      });
+
+      expect(await validate(dto)).toEqual([]);
+    },
+  );
+
+  it.each([1, 7, 20, 60, -5])(
+    'recusa intervalo fora da lista: %s @spec:AC-501',
+    async (intervalo) => {
+      const criacao = plainToInstance(CreateAgendaEventDto, {
+        title: 'Ligar para cliente',
+        starts_at: '2026-11-28T17:00:00.000Z',
+        ends_at: '2026-11-28T18:00:00.000Z',
+        reminder_interval_minutes: intervalo,
+      });
+      expect(await validate(criacao)).toEqual([
+        expect.objectContaining({ property: 'reminder_interval_minutes' }),
+      ]);
+
+      const edicao = plainToInstance(UpdateAgendaEventDto, {
+        reminder_interval_minutes: intervalo,
+      });
+      expect(await validate(edicao)).toEqual([
+        expect.objectContaining({ property: 'reminder_interval_minutes' }),
+      ]);
+    },
+  );
+});

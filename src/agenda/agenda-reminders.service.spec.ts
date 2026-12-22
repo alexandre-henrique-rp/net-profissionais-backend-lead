@@ -566,4 +566,112 @@ describe('AgendaRemindersService', () => {
       );
     });
   });
+
+  describe('lembrete repetitivo até concluir', () => {
+    /** Faz a varredura enxergar `eventos` como candidatos repetitivos. */
+    function usarRepetitivos() {
+      prisma.agendaEvent.findMany.mockImplementation(
+        async ({ where }: { where: Record<string, unknown> }) => {
+          if (
+            where.startsAt &&
+            typeof where.startsAt === 'object' &&
+            'gt' in (where.startsAt as Record<string, unknown>)
+          ) {
+            return [];
+          }
+
+          return eventos;
+        },
+      );
+    }
+
+    function eventoRepetitivo(overrides: Record<string, unknown> = {}) {
+      return evento({
+        startsAt: new Date('2026-11-28T13:00:00.000Z'),
+        reminderIntervalMinutes: 10,
+        nextReminderAt: new Date('2026-11-28T13:25:00.000Z'),
+        participants: [{ userId: ADMIN_ID }],
+        ...overrides,
+      });
+    }
+
+    it('dispara para dono e participantes, respeita o mute e avança o intervalo @spec:AC-505', async () => {
+      eventos.push(
+        eventoRepetitivo({
+          notificationSettings: [{ userId: ADMIN_ID, enabled: false }],
+        }),
+      );
+      usarRepetitivos();
+
+      const resultado = await service.scan(AGORA);
+
+      expect(resultado.repetitivos).toBe(1);
+      expect(notifications.create).toHaveBeenCalledTimes(1);
+      expect(notifications.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tenantId: TENANT_ID,
+          userId: DONO_ID,
+          title: 'Lembrete: Reunião com Solar Villa',
+          link: '/agenda',
+        }),
+      );
+      expect(prisma.agendaEvent.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: EVENTO_ID },
+          data: {
+            nextReminderAt: new Date(AGORA.getTime() + 10 * 60_000),
+          },
+        }),
+      );
+    });
+
+    it('agenda pessoal avisa só o dono e aponta para /agenda-pessoal @spec:AC-505', async () => {
+      eventos.push(eventoRepetitivo({ scope: 'PERSONAL' }));
+      usarRepetitivos();
+
+      const resultado = await service.scan(AGORA);
+
+      expect(resultado.repetitivos).toBe(1);
+      expect(notifications.create).toHaveBeenCalledTimes(1);
+      expect(notifications.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: DONO_ID,
+          link: '/agenda-pessoal',
+        }),
+      );
+    });
+
+    it('a consulta só pega evento ativo, iniciado, não concluído e vencido @spec:AC-506', async () => {
+      usarRepetitivos();
+
+      const resultado = await service.scan(AGORA);
+      const consulta = prisma.agendaEvent.findMany.mock.calls.find(
+        ([{ where }]) => {
+          const startsAt = where.startsAt as Record<string, unknown> | undefined;
+          return Boolean(startsAt) && !('gt' in (startsAt ?? {}));
+        },
+      )?.[0] as { where: Record<string, unknown> };
+
+      expect(consulta).toBeDefined();
+      expect(consulta.where).toMatchObject({
+        reminderIntervalMinutes: { not: null },
+        completedAt: null,
+        deletedAt: null,
+        startsAt: { lte: AGORA },
+        nextReminderAt: { lte: AGORA },
+      });
+      expect(resultado.repetitivos).toBe(0);
+      expect(notifications.create).not.toHaveBeenCalled();
+    });
+
+    it('repetição não envia e-mail @spec:AC-507', async () => {
+      eventos.push(eventoRepetitivo());
+      usarRepetitivos();
+
+      await service.scan(AGORA);
+
+      expect(notifications.create).toHaveBeenCalled();
+      expect(mail.sendAgendaReminder).not.toHaveBeenCalled();
+    });
+  });
 });

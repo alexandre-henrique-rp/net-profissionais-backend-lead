@@ -4,6 +4,7 @@ import { BusinessException } from '../common/errors/business.exception.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { RealtimeEventsService } from '../realtime/realtime-events.service.js';
 import type {
+  AgendaKindValue,
   AgendaQueryDto,
   AgendaScopeValue,
   CreateAgendaEventDto,
@@ -65,6 +66,8 @@ const AGENDA_EVENT_LIST_SELECT = {
   title: true,
   description: true,
   priority: true,
+  kind: true,
+  reminderIntervalMinutes: true,
   startsAt: true,
   endsAt: true,
   completedAt: true,
@@ -91,6 +94,8 @@ export interface AgendaEventSummaryResponse {
   title: string;
   description: string | null;
   priority: 'NORMAL' | 'ATENCAO' | 'URGENTE';
+  kind: AgendaKindValue;
+  reminder_interval_minutes: number | null;
   starts_at: Date;
   ends_at: Date;
   completed_at: Date | null;
@@ -111,6 +116,8 @@ export interface AgendaEventResponse {
   location: string | null;
   video_url: string | null;
   priority: 'NORMAL' | 'ATENCAO' | 'URGENTE';
+  kind: AgendaKindValue;
+  reminder_interval_minutes: number | null;
   starts_at: Date;
   ends_at: Date;
   /** Quando foi concluído; `null` enquanto não concluído. */
@@ -312,6 +319,9 @@ export class AgendaService {
         location: dto.location ?? null,
         videoUrl: dto.video_url ?? null,
         priority: dto.priority ?? 'NORMAL',
+        kind: dto.kind ?? 'EVENTO',
+        reminderIntervalMinutes: dto.reminder_interval_minutes ?? null,
+        nextReminderAt: dto.reminder_interval_minutes ? inicio : null,
         notifyClient: dto.notify_client ?? true,
         startsAt: inicio,
         endsAt: fim,
@@ -371,6 +381,22 @@ export class AgendaService {
             )
           : undefined;
 
+    const intervalo =
+      dto.reminder_interval_minutes !== undefined
+        ? dto.reminder_interval_minutes
+        : evento.reminderIntervalMinutes;
+    const mudouIntervalo =
+      dto.reminder_interval_minutes !== undefined &&
+      dto.reminder_interval_minutes !== evento.reminderIntervalMinutes;
+    const mudouHorario = inicio.getTime() !== evento.startsAt.getTime();
+    let nextReminderAt = evento.nextReminderAt;
+
+    if (intervalo === null || intervalo === undefined) {
+      nextReminderAt = null;
+    } else if (mudouIntervalo || mudouHorario) {
+      nextReminderAt = new Date(Math.max(inicio.getTime(), Date.now()));
+    }
+
     const atualizado = await this.prisma.agendaEvent.update({
       where: { id },
       data: {
@@ -381,6 +407,13 @@ export class AgendaService {
         ...(dto.location !== undefined ? { location: dto.location } : {}),
         ...(dto.video_url !== undefined ? { videoUrl: dto.video_url } : {}),
         ...(dto.priority !== undefined ? { priority: dto.priority } : {}),
+        ...(dto.kind !== undefined ? { kind: dto.kind } : {}),
+        ...(dto.reminder_interval_minutes !== undefined
+          ? { reminderIntervalMinutes: dto.reminder_interval_minutes }
+          : {}),
+        ...(mudouIntervalo || mudouHorario || intervalo === null
+          ? { nextReminderAt }
+          : {}),
         ...(dto.notify_client !== undefined
           ? { notifyClient: dto.notify_client }
           : {}),
@@ -419,6 +452,7 @@ export class AgendaService {
       evento.completedAt ?? new Date(),
       evento.scope ?? 'GENERAL',
       evento.ownerUserId,
+      { nextReminderAt: null },
     );
   }
 
@@ -427,12 +461,18 @@ export class AgendaService {
     const evento = await this.findEvent(id, user.tenantId);
     this.assertCanEditEvent(user, evento);
 
+    const proximoDisparo =
+      evento.reminderIntervalMinutes != null
+        ? new Date(Math.max(evento.startsAt.getTime(), Date.now()))
+        : null;
+
     return this.gravarConclusao(
       user,
       id,
       null,
       evento.scope ?? 'GENERAL',
       evento.ownerUserId,
+      { nextReminderAt: proximoDisparo },
     );
   }
 
@@ -518,10 +558,11 @@ export class AgendaService {
     completedAt: Date | null,
     scope: AgendaScopeValue,
     ownerUserId: string,
+    extra: { nextReminderAt: Date | null },
   ): Promise<AgendaEventResponse> {
     const atualizado = await this.prisma.agendaEvent.update({
       where: { id },
-      data: { completedAt },
+      data: { completedAt, ...extra },
       include: AGENDA_EVENT_INCLUDE,
     });
 
@@ -694,6 +735,8 @@ function toAgendaEventResponse(evento: {
   location: string | null;
   videoUrl: string | null;
   priority: 'NORMAL' | 'ATENCAO' | 'URGENTE';
+  kind?: AgendaKindValue;
+  reminderIntervalMinutes?: number | null;
   startsAt: Date;
   endsAt: Date;
   completedAt: Date | null;
@@ -721,6 +764,8 @@ function toAgendaEventResponse(evento: {
     location: evento.location,
     video_url: evento.videoUrl,
     priority: evento.priority,
+    kind: evento.kind ?? 'EVENTO',
+    reminder_interval_minutes: evento.reminderIntervalMinutes ?? null,
     starts_at: evento.startsAt,
     ends_at: evento.endsAt,
     completed_at: evento.completedAt,
@@ -751,6 +796,8 @@ function toAgendaEventListResponse(evento: {
   title: string;
   description: string | null;
   priority: 'NORMAL' | 'ATENCAO' | 'URGENTE';
+  kind?: AgendaKindValue;
+  reminderIntervalMinutes?: number | null;
   startsAt: Date;
   endsAt: Date;
   completedAt: Date | null;
@@ -769,6 +816,8 @@ function toAgendaEventListResponse(evento: {
     title: evento.title,
     description: evento.description,
     priority: evento.priority,
+    kind: evento.kind ?? 'EVENTO',
+    reminder_interval_minutes: evento.reminderIntervalMinutes ?? null,
     starts_at: evento.startsAt,
     ends_at: evento.endsAt,
     completed_at: evento.completedAt,

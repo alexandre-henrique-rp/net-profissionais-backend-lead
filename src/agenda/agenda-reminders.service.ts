@@ -16,6 +16,8 @@ export const REMINDER_5_MINUTES = 5;
 export interface ReminderScanResult {
   /** Lembretes de reunião disparados nesta varredura. */
   lembretes: number;
+  /** Lembretes repetitivos até concluir disparados nesta varredura. */
+  repetitivos: number;
   /** Tarefas de lead que venceram e viraram notificação. */
   tarefas: number;
 }
@@ -66,15 +68,99 @@ export class AgendaRemindersService {
     const lembretes =
       (await this.dispararLembretesDeReuniao(agora, REMINDER_30_MINUTES)) +
       (await this.dispararLembretesDeReuniao(agora, REMINDER_5_MINUTES));
+    const repetitivos = await this.dispararLembretesRepetitivos(agora);
     const tarefas = await this.dispararTarefasVencidas(agora);
 
-    if (lembretes > 0 || tarefas > 0) {
+    if (lembretes > 0 || repetitivos > 0 || tarefas > 0) {
       this.logger.log(
-        `Lembretes disparados: ${lembretes} de reunião, ${tarefas} de tarefa`,
+        `Lembretes disparados: ${lembretes} de reunião, ${repetitivos} repetitivos, ${tarefas} de tarefa`,
       );
     }
 
-    return { lembretes, tarefas };
+    return { lembretes, repetitivos, tarefas };
+  }
+
+  /**
+   * Lembrete repetitivo até concluir (AC-505): evento com intervalo definido,
+   * já iniciado, não concluído/excluído e com `nextReminderAt` vencido.
+   *
+   * Notifica dono e participantes (agenda pessoal só o dono; quem desligou a
+   * notificação do evento fica de fora) e avança `nextReminderAt` para
+   * `agora + intervalo`. A repetição é só no app + push, sem e-mail (AC-507).
+   */
+  private async dispararLembretesRepetitivos(agora: Date): Promise<number> {
+    const candidatos = await this.prisma.agendaEvent.findMany({
+      where: {
+        reminderIntervalMinutes: { not: null },
+        completedAt: null,
+        deletedAt: null,
+        startsAt: { lte: agora },
+        nextReminderAt: { lte: agora },
+      },
+      select: {
+        id: true,
+        tenantId: true,
+        scope: true,
+        title: true,
+        startsAt: true,
+        reminderIntervalMinutes: true,
+        owner: { select: { id: true } },
+        participants: { select: { userId: true } },
+        notificationSettings: { select: { userId: true, enabled: true } },
+      },
+    });
+
+    let disparados = 0;
+
+    for (const evento of candidatos) {
+      const intervalo = evento.reminderIntervalMinutes;
+
+      if (!intervalo || intervalo <= 0) {
+        continue;
+      }
+
+      const desligados = new Set(
+        evento.notificationSettings
+          .filter((preferencia) => !preferencia.enabled)
+          .map((preferencia) => preferencia.userId),
+      );
+
+      // Dono e participantes (na agenda pessoal, só o dono recebe).
+      const pessoas = new Set<string>([evento.owner.id]);
+      if (evento.scope !== 'PERSONAL') {
+        for (const participante of evento.participants) {
+          pessoas.add(participante.userId);
+        }
+      }
+
+      const destinatarios = [...pessoas].filter(
+        (userId) => !desligados.has(userId),
+      );
+      const linkAgenda =
+        evento.scope === 'PERSONAL' ? '/agenda-pessoal' : '/agenda';
+
+      for (const userId of destinatarios) {
+        await this.notifications.create({
+          tenantId: evento.tenantId,
+          userId,
+          type: NOTIFICATION_TYPES.agendaReminder,
+          title: `Lembrete: ${evento.title}`,
+          body: `Ainda pendente · ${formatarHora(evento.startsAt)}`,
+          link: linkAgenda,
+        });
+      }
+
+      await this.prisma.agendaEvent.update({
+        where: { id: evento.id },
+        data: {
+          nextReminderAt: new Date(agora.getTime() + intervalo * 60_000),
+        },
+      });
+
+      disparados += destinatarios.length;
+    }
+
+    return disparados;
   }
 
   /**
