@@ -104,6 +104,7 @@ describe('TaskDetailService', () => {
       update: ReturnType<typeof vi.fn>;
       delete: ReturnType<typeof vi.fn>;
     };
+    taskColumn: { findMany: ReturnType<typeof vi.fn> };
     taskSubtask: { findMany: ReturnType<typeof vi.fn> };
     taskComment: { findMany: ReturnType<typeof vi.fn> };
     taskView: { findMany: ReturnType<typeof vi.fn> };
@@ -132,6 +133,12 @@ describe('TaskDetailService', () => {
         findFirst: vi.fn(async () => tarefa()),
         update: vi.fn(async () => tarefa()),
         delete: vi.fn(async () => ({})),
+      },
+      taskColumn: {
+        findMany: vi.fn(async () => [
+          { id: COLUNA_ID, isDone: false },
+          { id: 'col-done', isDone: true },
+        ]),
       },
       taskSubtask: {
         findMany: vi.fn(async () => [
@@ -487,6 +494,64 @@ describe('TaskDetailService', () => {
       );
 
       expect(erro.getStatus()).toBe(404);
+    });
+  });
+
+  describe('concluir e reabrir tarefa', () => {
+    it('move para o topo da coluna isDone ao concluir quando ela existe', async () => {
+      await service.update(membro, TAREFA_ID, { completed: true });
+
+      expect(board.moveTask).toHaveBeenCalledWith(membro, TAREFA_ID, {
+        column_id: 'col-done',
+        position: 0,
+      });
+    });
+
+    it('grava completedAt mesmo quando não existe coluna isDone', async () => {
+      prisma.taskColumn.findMany.mockResolvedValueOnce([
+        { id: COLUNA_ID, isDone: false },
+      ]);
+
+      await service.update(membro, TAREFA_ID, { completed: true });
+
+      expect(board.moveTask).not.toHaveBeenCalled();
+      expect(prisma.task.update).toHaveBeenCalledWith({
+        where: { id: TAREFA_ID },
+        data: { completedAt: expect.any(Date) },
+      });
+    });
+
+    it('move de volta para a primeira coluna aberta ao reabrir uma tarefa concluída', async () => {
+      prisma.task.findFirst.mockResolvedValue(
+        tarefa({
+          columnId: 'col-done',
+          completedAt: new Date('2026-12-16T10:00:00.000Z'),
+        }),
+      );
+
+      await service.update(membro, TAREFA_ID, { completed: false });
+
+      expect(board.moveTask).toHaveBeenCalledWith(membro, TAREFA_ID, {
+        column_id: COLUNA_ID,
+        position: 0,
+      });
+    });
+
+    it('limpa completedAt quando reabre tarefa fora da coluna isDone', async () => {
+      prisma.task.findFirst.mockResolvedValue(
+        tarefa({
+          columnId: COLUNA_ID,
+          completedAt: new Date('2026-12-16T10:00:00.000Z'),
+        }),
+      );
+
+      await service.update(membro, TAREFA_ID, { completed: false });
+
+      expect(board.moveTask).not.toHaveBeenCalled();
+      expect(prisma.task.update).toHaveBeenCalledWith({
+        where: { id: TAREFA_ID },
+        data: { completedAt: null },
+      });
     });
   });
 });

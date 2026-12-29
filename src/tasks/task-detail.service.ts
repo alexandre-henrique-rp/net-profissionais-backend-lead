@@ -191,6 +191,40 @@ export class TaskDetailService {
 
     const dados: Record<string, unknown> = {};
 
+    if (dto.completed !== undefined && dto.column_id === undefined) {
+      const colunas = await this.prisma.taskColumn.findMany({
+        where: { pageId: tarefa.pageId, deletedAt: null },
+        orderBy: [{ position: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+        select: { id: true, isDone: true },
+      });
+      const colunaConcluida = colunas.find((coluna) => coluna.isDone);
+      const primeiraAberta = colunas.find((coluna) => !coluna.isDone);
+
+      if (dto.completed) {
+        if (colunaConcluida && tarefa.columnId !== colunaConcluida.id) {
+          await this.board.moveTask(user, taskId, {
+            column_id: colunaConcluida.id,
+            position: 0,
+          });
+        } else {
+          dados.completedAt = tarefa.completedAt ?? new Date();
+        }
+      } else {
+        const estaEmConcluida = colunas.some(
+          (coluna) => coluna.id === tarefa.columnId && coluna.isDone,
+        );
+
+        if (estaEmConcluida && primeiraAberta) {
+          await this.board.moveTask(user, taskId, {
+            column_id: primeiraAberta.id,
+            position: 0,
+          });
+        } else {
+          dados.completedAt = null;
+        }
+      }
+    }
+
     if (dto.title !== undefined) dados.title = dto.title;
     if (dto.description !== undefined) {
       dados.description = dto.description ? dto.description : null;

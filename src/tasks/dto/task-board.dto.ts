@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
+  IsBoolean,
   IsEnum,
   IsInt,
   IsISO8601,
@@ -100,4 +101,13 @@ export class UpdateTaskDto {
   @IsOptional()
   @IsEnum(TASK_PRIORITIES)
   priority?: TaskPriorityValue;
+
+  @ApiPropertyOptional({
+    example: true,
+    description:
+      'Conclui (`true`) ou reabre (`false`) a tarefa. Quando há coluna de concluído, move a tarefa para o topo dela.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  completed?: boolean;
 }
