@@ -1,8 +1,5 @@
 import { BusinessException } from './errors/business.exception.js';
 
-/** Tamanho máximo permitido para foto de perfil (2 MB). */
-export const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
-
 /** Tipos de imagem aceitos para foto de perfil. */
 export const ALLOWED_AVATAR_MIMES = new Set([
   'image/png',
@@ -65,7 +62,7 @@ export function detectImageMimeFromBytes(buffer: Buffer): string | null {
   return null;
 }
 
-/** Valida presença, tamanho, MIME declarado e assinatura binária da foto de perfil. */
+/** Valida presença, MIME declarado e assinatura binária da foto de perfil (sem limite de tamanho). */
 export function validateAvatarFile(
   file: UploadedAvatarFile | undefined,
 ): { mimeType: string; sizeBytes: number; content: Buffer } {
@@ -74,14 +71,6 @@ export function validateAvatarFile(
       400,
       'INVALID_AVATAR',
       'Selecione uma imagem PNG, JPEG ou WebP para o perfil.',
-    );
-  }
-
-  if (file.size > MAX_AVATAR_BYTES || file.buffer.length > MAX_AVATAR_BYTES) {
-    throw new BusinessException(
-      422,
-      'AVATAR_TOO_LARGE',
-      'A foto de perfil pode ter no máximo 2 MB.',
     );
   }
 

@@ -21,7 +21,7 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
-import { MAX_AVATAR_BYTES, type UploadedAvatarFile } from '../common/avatar.js';
+import { type UploadedAvatarFile } from '../common/avatar.js';
 import type { AuthUser } from '../common/auth/auth.types.js';
 import { CurrentUser } from '../common/auth/current-user.decorator.js';
 import { Public } from '../common/auth/public.decorator.js';
@@ -126,11 +126,7 @@ export class AuthController {
   }
 
   @Put('me/avatar')
-  @UseInterceptors(
-    FileInterceptor('file', {
-      limits: { fileSize: MAX_AVATAR_BYTES },
-    }),
-  )
+  @UseInterceptors(FileInterceptor('file'))
   @ApiCookieAuth('np_session')
   @ApiConsumes('multipart/form-data')
   @ApiBody({

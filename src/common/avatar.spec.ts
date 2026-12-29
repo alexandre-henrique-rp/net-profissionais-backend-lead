@@ -1,7 +1,6 @@
 import {
   buildUserAvatarUrl,
   detectImageMimeFromBytes,
-  MAX_AVATAR_BYTES,
   validateAvatarFile,
 } from './avatar.js';
 import { BusinessException } from './errors/business.exception.js';
@@ -33,7 +32,7 @@ describe('avatar helper', () => {
     expect(detectImageMimeFromBytes(Buffer.from('not an image'))).toBeNull();
   });
 
-  it('valida arquivo válido e recusa tipo inválido, vazio ou acima de 2 MB', () => {
+  it('valida arquivo válido, aceita imagem acima de 2 MB e recusa tipo inválido ou vazio', () => {
     const valido = validateAvatarFile({
       originalname: 'foto.png',
       mimetype: 'image/png',
@@ -54,13 +53,13 @@ describe('avatar helper', () => {
       }),
     ).toThrow(BusinessException);
 
-    expect(() =>
-      validateAvatarFile({
-        originalname: 'grande.png',
-        mimetype: 'image/png',
-        size: MAX_AVATAR_BYTES + 1,
-        buffer: PNG_HEADER,
-      }),
-    ).toThrow(BusinessException);
+    const grande = validateAvatarFile({
+      originalname: 'grande.png',
+      mimetype: 'image/png',
+      size: 5 * 1024 * 1024,
+      buffer: PNG_HEADER,
+    });
+    expect(grande.mimeType).toBe('image/png');
+    expect(grande.sizeBytes).toBe(PNG_HEADER.length);
   });
 });
