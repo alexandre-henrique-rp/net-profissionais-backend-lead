@@ -180,10 +180,44 @@ export interface CnpjCaptureCandidate {
   enrichmentFailed?: boolean;
 }
 
+export interface CnpjApiHealthResponse {
+  status: 'ok' | 'degradado' | string;
+  versao?: string;
+  verificado_em?: string;
+  bases?: {
+    cnpj?: {
+      ok: boolean;
+      estabelecimentos?: number;
+      mes_dump?: string;
+    };
+    contas?: { ok: boolean };
+    uso?: { ok: boolean };
+  };
+}
+
+export interface CnpjApiStateItem {
+  id: string;
+  nome: string;
+}
+
+export interface CnpjApiCityItem {
+  id: string;
+  nome: string;
+}
+
+export interface CnpjApiCnaeItem {
+  codigo: string;
+  descricao: string;
+  divisao?: string;
+  grupo?: string;
+  classe?: string;
+}
+
 export interface CnpjCaptureStatusResponse {
   enabled: boolean;
   baseUrl: string;
   quota: CnpjApiQuotaInfo | null;
+  health: CnpjApiHealthResponse | null;
 }
 
 export interface CnpjCaptureLookupResponse {

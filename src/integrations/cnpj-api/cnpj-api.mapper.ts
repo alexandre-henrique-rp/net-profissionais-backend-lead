@@ -184,3 +184,23 @@ export function hasHeavySpCombination(filters: CnpjApiFilters): boolean {
     return typeof value === 'string' && value.trim().length > 0;
   });
 }
+
+/**
+ * Detecta múltiplas cidades (`cidade_id` com vírgula) combinadas com CNAE,
+ * caso documentado em produção que pode passar do limite de 8s (`503`).
+ */
+export function hasHeavyMultiCityCnaeCombination(
+  filters: CnpjApiFilters,
+): boolean {
+  const cities = (filters.cidade_id ?? '')
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
+  if (cities.length < 2) return false;
+
+  return Boolean(
+    filters.atividade_principal_id?.trim() ||
+      filters.atividade_secundaria_id?.trim() ||
+      filters.atividade_id?.trim(),
+  );
+}

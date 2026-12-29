@@ -200,4 +200,123 @@ describe('CnpjApiClient', () => {
     expect((timeoutErr as BusinessException).code).toBe('CNPJ_API_TIMEOUT');
     expect((timeoutErr as BusinessException).getStatus()).toBe(503);
   });
+
+  it('consulta /health e catálogos (/estados, /cidades, /cnaes) e mapeia 403/422/429', async () => {
+    const redis = makeRedis();
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      // /health
+      .mockResolvedValueOnce(
+        makeJsonResponse({
+          status: 'ok',
+          versao: '0.1.0',
+          bases: { cnpj: { ok: true, estabelecimentos: 74791846, mes_dump: '2026-12' } },
+        }),
+      )
+      // token
+      .mockResolvedValueOnce(
+        makeJsonResponse({ access_token: 'tok-cat', expires_in: 3600 }),
+      )
+      // /v1/estados
+      .mockResolvedValueOnce(
+        makeJsonResponse({ total: 1, data: [{ id: 'MG', nome: 'Minas Gerais' }] }),
+      )
+      // /v1/cidades
+      .mockResolvedValueOnce(
+        makeJsonResponse({
+          estado_id: 'SP',
+          total: 1,
+          data: [{ id: '6291', nome: 'CAMPINAS' }],
+        }),
+      )
+      // /v1/cnaes
+      .mockResolvedValueOnce(
+        makeJsonResponse({
+          total: 1,
+          data: [{ codigo: '6203100', descricao: 'Licenciamento de software' }],
+        }),
+      )
+      // 403 plano_sem_busca
+      .mockResolvedValueOnce(
+        makeJsonResponse(
+          {
+            erro: 'plano_sem_busca',
+            mensagem: 'Plano sem busca',
+            upgrade_url: 'https://cnpj.kingdevtec.com/planos',
+          },
+          403,
+        ),
+      )
+      // 422 cursor_invalido
+      .mockResolvedValueOnce(
+        makeJsonResponse(
+          { erro: 'cursor_invalido', mensagem: 'cursor não reconhecido' },
+          422,
+        ),
+      )
+      // 429 quota_exceeded
+      .mockResolvedValueOnce(
+        makeJsonResponse(
+          {
+            erro: 'quota_exceeded',
+            mensagem: 'cota mensal do plano esgotada',
+            upgrade_url: 'https://cnpj.kingdevtec.com/planos',
+          },
+          429,
+          { 'retry-after': '2592000' },
+        ),
+      )
+      // 429 rate_limit_excedido
+      .mockResolvedValueOnce(
+        makeJsonResponse(
+          { erro: 'rate_limit_excedido', mensagem: 'limite de 600 req/min' },
+          429,
+          { 'retry-after': '12' },
+        ),
+      );
+    globalThis.fetch = fetchMock;
+
+    const client = new CnpjApiClient(redis as unknown as RedisService);
+
+    const health = await client.getHealth();
+    expect(health?.bases?.cnpj?.mes_dump).toBe('2026-12');
+
+    expect(await client.listStates('minas')).toEqual([
+      { id: 'MG', nome: 'Minas Gerais' },
+    ]);
+    expect(
+      await client.listCities({ estado_id: 'SP', nome: 'campinas' }),
+    ).toEqual([{ id: '6291', nome: 'CAMPINAS' }]);
+    expect(await client.listCnaes({ prefixo: '6203' })).toEqual([
+      { codigo: '6203100', descricao: 'Licenciamento de software' },
+    ]);
+
+    await expect(
+      client.searchCnpjs({ estado_id: 'MG' }),
+    ).rejects.toMatchObject({
+      code: 'CNPJ_API_PLAN_NO_SEARCH',
+      details: { upgrade_url: 'https://cnpj.kingdevtec.com/planos' },
+    });
+
+    await expect(
+      client.searchCnpjs({ estado_id: 'MG' }, { cursor: 'abc' }),
+    ).rejects.toMatchObject({ code: 'CNPJ_CURSOR_INVALID' });
+
+    await expect(
+      client.searchCnpjs({ estado_id: 'MG' }),
+    ).rejects.toMatchObject({
+      code: 'CNPJ_API_QUOTA_EXCEEDED',
+      details: {
+        retry_after_seconds: 2592000,
+        upgrade_url: 'https://cnpj.kingdevtec.com/planos',
+      },
+    });
+
+    await expect(
+      client.searchCnpjs({ estado_id: 'MG' }),
+    ).rejects.toMatchObject({
+      code: 'CNPJ_API_RATE_LIMIT',
+      details: { retry_after_seconds: 12 },
+    });
+  });
 });

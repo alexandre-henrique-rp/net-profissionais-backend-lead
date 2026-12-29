@@ -5,6 +5,7 @@ import {
   HttpCode,
   Param,
   Post,
+  Query,
 } from '@nestjs/common';
 import {
   ApiCookieAuth,
@@ -30,6 +31,9 @@ import { CnpjCaptureService } from './cnpj-capture.service.js';
 import {
   ImportBatchCnpjCaptureDto,
   ImportCnpjCaptureDto,
+  ListCnpjCitiesQueryDto,
+  ListCnpjCnaesQueryDto,
+  ListCnpjStatesQueryDto,
   SearchCnpjCaptureDto,
 } from './dto/cnpj-capture.dto.js';
 
@@ -45,11 +49,29 @@ export class CnpjCaptureController {
 
   @Get('status')
   @ApiOperation({
-    summary: 'Informa se a API de CNPJ está configurada e a última cota conhecida',
+    summary: 'Informa status, saúde da base e última cota da API de CNPJ',
   })
   @ApiResponse({ status: 200, description: 'Status atual da integração.' })
-  getStatus(): CnpjCaptureStatusResponse {
+  getStatus(): Promise<CnpjCaptureStatusResponse> {
     return this.capture.getStatus();
+  }
+
+  @Get('states')
+  @ApiOperation({ summary: 'Lista estados (UFs) da API de CNPJ (não consome cota)' })
+  listStates(@Query() query: ListCnpjStatesQueryDto) {
+    return this.capture.listStates(query.nome);
+  }
+
+  @Get('cities')
+  @ApiOperation({ summary: 'Lista cidades da API de CNPJ (não consome cota)' })
+  listCities(@Query() query: ListCnpjCitiesQueryDto) {
+    return this.capture.listCities(query);
+  }
+
+  @Get('cnaes')
+  @ApiOperation({ summary: 'Lista CNAEs da API de CNPJ (não consome cota)' })
+  listCnaes(@Query() query: ListCnpjCnaesQueryDto) {
+    return this.capture.listCnaes(query);
   }
 
   @Get('cnpj/:cnpj')

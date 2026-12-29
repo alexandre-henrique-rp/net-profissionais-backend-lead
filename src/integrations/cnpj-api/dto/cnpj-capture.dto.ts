@@ -86,11 +86,25 @@ export class CnpjCaptureFiltersDto {
   @Matches(/^[A-Z]{2}$/, { message: 'estado_id deve ter 2 letras (ex.: MG).' })
   estado_id?: string;
 
-  @ApiPropertyOptional({ example: '9701' })
-  @Transform(trimOrUndefined)
+  @ApiPropertyOptional({
+    example: '7107,6001',
+    description: 'Um ou até 50 códigos de município separados por vírgula.',
+  })
+  @Transform(({ value }) => {
+    if (typeof value !== 'string') return value;
+    const normalized = value
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .join(',');
+    return normalized.length > 0 ? normalized : undefined;
+  })
   @IsOptional()
   @IsString()
-  @MaxLength(15)
+  @MaxLength(500)
+  @Matches(/^\d+(,\d+){0,49}$/, {
+    message: 'cidade_id deve conter de 1 a 50 códigos numéricos separados por vírgula.',
+  })
   cidade_id?: string;
 
   @ApiPropertyOptional({ example: '30140071' })
@@ -238,4 +252,51 @@ export class ImportBatchCnpjCaptureDto extends CnpjCaptureFiltersDto {
   @IsOptional()
   @IsEnum(LeadTemperature)
   temperature?: LeadTemperature;
+}
+
+export class ListCnpjStatesQueryDto {
+  @ApiPropertyOptional({ example: 'minas' })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  nome?: string;
+}
+
+export class ListCnpjCitiesQueryDto {
+  @ApiPropertyOptional({ example: 'SP' })
+  @Transform(({ value }) => {
+    if (typeof value !== 'string') return value;
+    const trimmed = value.trim().toUpperCase();
+    return trimmed.length > 0 ? trimmed : undefined;
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(4)
+  estado_id?: string;
+
+  @ApiPropertyOptional({ example: 'campinas' })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  nome?: string;
+}
+
+export class ListCnpjCnaesQueryDto {
+  @ApiPropertyOptional({ example: '6203' })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{2,7}$/, {
+    message: 'prefixo: informe de 2 a 7 dígitos (ex.: 62).',
+  })
+  prefixo?: string;
+
+  @ApiPropertyOptional({ example: 'licenciamento' })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  nome?: string;
 }

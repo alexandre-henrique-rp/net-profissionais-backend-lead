@@ -38,7 +38,7 @@ function makeRecord(cnpj: string, name: string): CnpjApiRecord {
 }
 
 describe('CnpjCaptureService', () => {
-  it('busca, enriquece, sinaliza já existente no Pool e emite alerta SP', async () => {
+  it('busca, enriquece, sinaliza já existente no Pool e emite alerta de várias cidades + CNAE', async () => {
     const prisma = {
       tenantLead: {
         findMany: vi
@@ -50,6 +50,10 @@ describe('CnpjCaptureService', () => {
       isEnabled: () => true,
       getBaseUrl: () => 'https://cnpj.example.test',
       getLastQuota: () => QUOTA,
+      getHealth: vi.fn().mockResolvedValue({
+        status: 'ok',
+        bases: { cnpj: { ok: true, estabelecimentos: 74791846, mes_dump: '2026-12' } },
+      }),
       searchCnpjs: vi.fn().mockResolvedValue({
         response: {
           paginacao: {
@@ -63,7 +67,7 @@ describe('CnpjCaptureService', () => {
             proximo_cursor: null,
             cursor_anterior: null,
           },
-          filtros_aplicados: { estado_id: 'SP', atividade_id: '6201501' },
+          filtros_aplicados: { cidade_id: '7107,6001', atividade_principal_id: '6201501' },
           data: ['11111111000111', '22222222000122'],
         },
         quota: QUOTA,
@@ -81,9 +85,12 @@ describe('CnpjCaptureService', () => {
       client as unknown as CnpjApiClient,
     );
 
+    const status = await service.getStatus();
+    expect(status.health?.bases?.cnpj?.mes_dump).toBe('2026-12');
+
     const result = await service.search('tenant-1', {
-      estado_id: 'SP',
-      atividade_id: '6201501',
+      cidade_id: '7107,6001',
+      atividade_principal_id: '6201501',
       limite: 2,
     });
 

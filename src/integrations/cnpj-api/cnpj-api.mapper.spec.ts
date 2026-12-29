@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  hasHeavyMultiCityCnaeCombination,
   hasHeavySpCombination,
   mapCnpjApiRecordToCandidate,
   mapCnpjApiRecordToCnpjData,
@@ -106,6 +107,27 @@ describe('cnpj-api.mapper', () => {
     ).toBe(false);
     expect(
       hasHeavySpCombination({ estado_id: 'MG', atividade_id: '4321500' }),
+    ).toBe(false);
+  });
+
+  it('detecta combinação pesada de múltiplas cidades com CNAE', () => {
+    expect(
+      hasHeavyMultiCityCnaeCombination({
+        cidade_id: '7107,6001',
+        atividade_principal_id: '6203100',
+      }),
+    ).toBe(true);
+    expect(
+      hasHeavyMultiCityCnaeCombination({
+        cidade_id: '7107',
+        atividade_principal_id: '6203100',
+      }),
+    ).toBe(false);
+    expect(
+      hasHeavyMultiCityCnaeCombination({
+        cidade_id: '7107,6001',
+        situacao_cadastral: '02',
+      }),
     ).toBe(false);
   });
 });

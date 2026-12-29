@@ -16,13 +16,16 @@ import { normalizeCnpj } from '../../common/text/cnpj.js';
 import { CnpjApiClient } from './cnpj-api.client.js';
 import {
   buildMinimalCandidate,
-  hasHeavySpCombination,
+  hasHeavyMultiCityCnaeCombination,
   mapCnpjApiRecordToCandidate,
 } from './cnpj-api.mapper.js';
 import {
   ALLOWED_CNPJ_FILTERS,
+  type CnpjApiCityItem,
+  type CnpjApiCnaeItem,
   type CnpjApiFilters,
   type CnpjApiQuotaInfo,
+  type CnpjApiStateItem,
   type CnpjCaptureBatchImportResult,
   type CnpjCaptureCandidate,
   type CnpjCaptureImportItemFailed,
@@ -93,12 +96,32 @@ export class CnpjCaptureService {
     private readonly client: CnpjApiClient,
   ) {}
 
-  getStatus(): CnpjCaptureStatusResponse {
+  async getStatus(): Promise<CnpjCaptureStatusResponse> {
+    const health = await this.client.getHealth();
     return {
       enabled: this.client.isEnabled(),
       baseUrl: this.client.getBaseUrl(),
       quota: this.client.getLastQuota(),
+      health,
     };
+  }
+
+  listStates(nome?: string): Promise<CnpjApiStateItem[]> {
+    return this.client.listStates(nome);
+  }
+
+  listCities(options: {
+    estado_id?: string;
+    nome?: string;
+  }): Promise<CnpjApiCityItem[]> {
+    return this.client.listCities(options);
+  }
+
+  listCnaes(options: {
+    prefixo?: string;
+    nome?: string;
+  }): Promise<CnpjApiCnaeItem[]> {
+    return this.client.listCnaes(options);
   }
 
   async lookupSingle(
@@ -142,9 +165,9 @@ export class CnpjCaptureService {
     const filters = extractFilters(dto);
     const warnings: string[] = [];
 
-    if (hasHeavySpCombination(filters)) {
+    if (hasHeavyMultiCityCnaeCombination(filters)) {
       warnings.push(
-        'Atenção: combinar estado SP com CNAE, município, CEP, razão social, nome fantasia, sócio ou natureza jurídica pode demorar demais (erro 503). Se ocorrer, refine com data de início de atividade ou remova um dos filtros.',
+        'Atenção: combinar várias cidades com CNAE pode ultrapassar o tempo limite de 8 segundos (erro 503). Se ocorrer, filtre por uma cidade por vez ou use o estado (UF) com CNAE principal.',
       );
     }
 
