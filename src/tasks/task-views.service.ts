@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { AuthUser } from '../common/auth/auth.types.js';
+import { buildUserAvatarUrl } from '../common/avatar.js';
 import { BusinessException } from '../common/errors/business.exception.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { TASK_ERROR_CODES } from './task-errors.js';
@@ -10,6 +11,7 @@ import { TaskPagesService } from './task-pages.service.js';
 export interface TaskViewResponse {
   user_id: string;
   name: string;
+  avatar_url?: string | null;
   first_viewed_at: Date;
   last_viewed_at: Date;
 }
@@ -68,13 +70,18 @@ export class TaskViewsService {
       select: {
         firstViewedAt: true,
         lastViewedAt: true,
-        user: { select: { id: true, name: true } },
+        user: { select: { id: true, name: true, avatarUpdatedAt: true } },
       },
     });
 
     return visualizacoes.map((visualizacao) => ({
       user_id: visualizacao.user.id,
       name: visualizacao.user.name,
+      avatar_url: buildUserAvatarUrl(
+        visualizacao.user.id,
+        (visualizacao.user as { avatarUpdatedAt?: Date | null })
+          .avatarUpdatedAt,
+      ),
       first_viewed_at: visualizacao.firstViewedAt,
       last_viewed_at: visualizacao.lastViewedAt,
     }));

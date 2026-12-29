@@ -5,6 +5,11 @@ import { hash, verify } from 'argon2';
 import type { Tenant, User } from '../generated/prisma/client.js';
 import type { AuthUser } from '../common/auth/auth.types.js';
 import { SessionService } from '../common/auth/session.service.js';
+import {
+  buildUserAvatarUrl,
+  type UploadedAvatarFile,
+  validateAvatarFile,
+} from '../common/avatar.js';
 import { BusinessException } from '../common/errors/business.exception.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
@@ -55,12 +60,29 @@ const PUBLIC_USER_SELECT = {
   role: true,
   operationalRole: true,
   status: true,
+  avatarUpdatedAt: true,
   lastLoginAt: true,
   createdAt: true,
 } as const;
 
-/** Usuário exposto ao cliente. */
-export type PublicUser = Pick<User, keyof typeof PUBLIC_USER_SELECT>;
+/** Usuário exposto ao cliente (com `avatarUrl` pronta para a tela). */
+export type PublicUser = Omit<
+  Pick<User, keyof typeof PUBLIC_USER_SELECT>,
+  'avatarUpdatedAt'
+> & {
+  avatarUrl: string | null;
+};
+
+function toPublicUser(
+  user: Pick<User, keyof typeof PUBLIC_USER_SELECT>,
+): PublicUser {
+  const { avatarUpdatedAt, ...rest } = user;
+
+  return {
+    ...rest,
+    avatarUrl: buildUserAvatarUrl(user.id, avatarUpdatedAt),
+  };
+}
 
 /** Corporação exposta ao cliente. */
 export type PublicTenant = Pick<Tenant, 'id' | 'name' | 'tradeName'>;
@@ -185,7 +207,7 @@ export class AuthService {
     // Login válido limpa o histórico: o contador existe para senha errada.
     await this.clearLoginAttempts(email);
 
-    return { sessionId, token, user: updated };
+    return { sessionId, token, user: toPublicUser(updated) };
   }
 
   /** `POST /auth/logout` — apaga a sessão; o cookie é limpo no controller. */
@@ -217,7 +239,58 @@ export class AuthService {
 
     const { tenant, ...publicUser } = user;
 
-    return { user: publicUser, tenant };
+    return { user: toPublicUser(publicUser), tenant };
+  }
+
+  /** `PUT /auth/me/avatar` — grava a foto de perfil (PNG/JPEG/WebP, até 2 MB). */
+  async uploadAvatar(
+    authUser: AuthUser,
+    file: UploadedAvatarFile | undefined,
+  ): Promise<{ avatar_url: string }> {
+    const validated = validateAvatarFile(file);
+    const now = new Date();
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.userAvatar.upsert({
+        where: { userId: authUser.userId },
+        create: {
+          userId: authUser.userId,
+          mimeType: validated.mimeType,
+          sizeBytes: validated.sizeBytes,
+          content: new Uint8Array(validated.content),
+        },
+        update: {
+          mimeType: validated.mimeType,
+          sizeBytes: validated.sizeBytes,
+          content: new Uint8Array(validated.content),
+        },
+      });
+
+      await tx.user.update({
+        where: { id: authUser.userId, tenantId: authUser.tenantId },
+        data: { avatarUpdatedAt: now },
+      });
+    });
+
+    return {
+      avatar_url: buildUserAvatarUrl(authUser.userId, now) ?? '',
+    };
+  }
+
+  /** `DELETE /auth/me/avatar` — remove a foto de perfil e volta para as iniciais. */
+  async removeAvatar(authUser: AuthUser): Promise<{ avatar_url: null }> {
+    await this.prisma.$transaction(async (tx) => {
+      await tx.userAvatar.deleteMany({
+        where: { userId: authUser.userId },
+      });
+
+      await tx.user.update({
+        where: { id: authUser.userId, tenantId: authUser.tenantId },
+        data: { avatarUpdatedAt: null },
+      });
+    });
+
+    return { avatar_url: null };
   }
 
   /**

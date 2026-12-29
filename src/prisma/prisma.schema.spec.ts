@@ -84,6 +84,8 @@ const MODELOS_MVP = [
   'SalesGoal',
   'TeamSalesGoal',
   'CommissionPayout',
+  // Avatar de perfil do usuário.
+  'UserAvatar',
 ];
 
 /** As 12 tabelas do módulo Tarefas, na ordem em que a migration as cria. */

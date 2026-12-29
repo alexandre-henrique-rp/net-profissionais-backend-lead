@@ -197,9 +197,13 @@ describe('TaskBoardService', () => {
       const card = quadro.columns[0].tasks[0];
 
       expect(card.description).toHaveLength(140);
-      expect(card.assignee).toEqual({ id: USER_ID, name: 'Vendedor' });
+      expect(card.assignee).toEqual({
+        id: USER_ID,
+        name: 'Vendedor',
+        avatar_url: null,
+      });
       expect(card.participants).toEqual([
-        { id: 'participante-1', name: 'Participante' },
+        { id: 'participante-1', name: 'Participante', avatar_url: null },
       ]);
       expect(card.labels).toEqual([
         { id: 'etiqueta-1', name: 'Urgente', color_hex: '#ef4444' },

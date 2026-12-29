@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { AuthUser } from '../common/auth/auth.types.js';
+import { buildUserAvatarUrl } from '../common/avatar.js';
 import { BusinessException } from '../common/errors/business.exception.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type {
@@ -25,8 +26,8 @@ export interface TaskBoardCard {
   due_at: Date | null;
   completed_at: Date | null;
   position: number;
-  assignee: { id: string; name: string } | null;
-  participants: { id: string; name: string }[];
+  assignee: { id: string; name: string; avatar_url?: string | null } | null;
+  participants: { id: string; name: string; avatar_url?: string | null }[];
   labels: { id: string; name: string; color_hex: string }[];
   subtasks_total: number;
   subtasks_done: number;
@@ -56,8 +57,10 @@ const CARD_SELECT = {
   dueAt: true,
   completedAt: true,
   position: true,
-  assignee: { select: { id: true, name: true } },
-  participants: { select: { user: { select: { id: true, name: true } } } },
+  assignee: { select: { id: true, name: true, avatarUpdatedAt: true } },
+  participants: {
+    select: { user: { select: { id: true, name: true, avatarUpdatedAt: true } } },
+  },
   labels: {
     select: { label: { select: { id: true, name: true, colorHex: true } } },
   },
@@ -72,8 +75,10 @@ interface TarefaComRelacoes {
   dueAt: Date | null;
   completedAt: Date | null;
   position: number;
-  assignee: { id: string; name: string } | null;
-  participants: { user: { id: string; name: string } }[];
+  assignee: { id: string; name: string; avatarUpdatedAt?: Date | null } | null;
+  participants: {
+    user: { id: string; name: string; avatarUpdatedAt?: Date | null };
+  }[];
   labels: { label: { id: string; name: string; colorHex: string } }[];
 }
 
@@ -362,8 +367,24 @@ function toCard(
     due_at: tarefa.dueAt,
     completed_at: tarefa.completedAt,
     position: tarefa.position,
-    assignee: tarefa.assignee,
-    participants: tarefa.participants.map((participante) => participante.user),
+    assignee: tarefa.assignee
+      ? {
+          id: tarefa.assignee.id,
+          name: tarefa.assignee.name,
+          avatar_url: buildUserAvatarUrl(
+            tarefa.assignee.id,
+            tarefa.assignee.avatarUpdatedAt,
+          ),
+        }
+      : null,
+    participants: tarefa.participants.map((participante) => ({
+      id: participante.user.id,
+      name: participante.user.name,
+      avatar_url: buildUserAvatarUrl(
+        participante.user.id,
+        participante.user.avatarUpdatedAt,
+      ),
+    })),
     labels: tarefa.labels.map((vinculo) => ({
       id: vinculo.label.id,
       name: vinculo.label.name,

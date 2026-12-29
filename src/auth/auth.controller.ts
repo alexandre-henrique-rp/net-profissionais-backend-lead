@@ -1,11 +1,27 @@
-import { Body, Controller, Get, HttpCode, Post, Req, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Post,
+  Put,
+  Req,
+  Res,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
 import {
+  ApiBody,
+  ApiConsumes,
   ApiCookieAuth,
   ApiOperation,
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
+import { MAX_AVATAR_BYTES, type UploadedAvatarFile } from '../common/avatar.js';
 import type { AuthUser } from '../common/auth/auth.types.js';
 import { CurrentUser } from '../common/auth/current-user.decorator.js';
 import { Public } from '../common/auth/public.decorator.js';
@@ -107,6 +123,39 @@ export class AuthController {
   @ApiResponse({ status: 401, description: 'Sessão ausente ou expirada.' })
   me(@CurrentUser() user: AuthUser): ReturnType<AuthService['me']> {
     return this.auth.me(user);
+  }
+
+  @Put('me/avatar')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: MAX_AVATAR_BYTES },
+    }),
+  )
+  @ApiCookieAuth('np_session')
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: { file: { type: 'string', format: 'binary' } },
+      required: ['file'],
+    },
+  })
+  @ApiOperation({ summary: 'Atualiza a foto de perfil do usuário autenticado' })
+  @ApiResponse({ status: 200, description: 'Avatar atualizado.' })
+  uploadAvatar(
+    @UploadedFile() file: UploadedAvatarFile | undefined,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.auth.uploadAvatar(user, file);
+  }
+
+  @Delete('me/avatar')
+  @HttpCode(200)
+  @ApiCookieAuth('np_session')
+  @ApiOperation({ summary: 'Remove a foto de perfil do usuário autenticado' })
+  @ApiResponse({ status: 200, description: 'Avatar removido.' })
+  removeAvatar(@CurrentUser() user: AuthUser) {
+    return this.auth.removeAvatar(user);
   }
 
   @Public()

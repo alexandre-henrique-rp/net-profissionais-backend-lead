@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { AuthUser } from '../common/auth/auth.types.js';
+import { buildUserAvatarUrl } from '../common/avatar.js';
 import { BusinessException } from '../common/errors/business.exception.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { TaskPriorityValue, UpdateTaskDto } from './dto/task-board.dto.js';
@@ -32,6 +33,7 @@ export interface TaskDetailComment {
 export interface TaskDetailView {
   user_id: string;
   name: string;
+  avatar_url?: string | null;
   first_viewed_at: Date;
   last_viewed_at: Date;
 }
@@ -59,9 +61,9 @@ export interface TaskDetail {
   completed_at: Date | null;
   position: number;
   created_at: Date;
-  created_by: { id: string; name: string } | null;
-  assignee: { id: string; name: string } | null;
-  participants: { id: string; name: string }[];
+  created_by: { id: string; name: string; avatar_url?: string | null } | null;
+  assignee: { id: string; name: string; avatar_url?: string | null } | null;
+  participants: { id: string; name: string; avatar_url?: string | null }[];
   labels: { id: string; name: string; color_hex: string }[];
   subtasks: TaskDetailSubtask[];
   subtasks_total: number;
@@ -83,9 +85,11 @@ const DETAIL_SELECT = {
   position: true,
   createdAt: true,
   createdById: true,
-  createdBy: { select: { id: true, name: true } },
-  assignee: { select: { id: true, name: true } },
-  participants: { select: { user: { select: { id: true, name: true } } } },
+  createdBy: { select: { id: true, name: true, avatarUpdatedAt: true } },
+  assignee: { select: { id: true, name: true, avatarUpdatedAt: true } },
+  participants: {
+    select: { user: { select: { id: true, name: true, avatarUpdatedAt: true } } },
+  },
   labels: {
     select: { label: { select: { id: true, name: true, colorHex: true } } },
   },
@@ -103,9 +107,11 @@ interface TarefaDetalhe {
   position: number;
   createdAt: Date;
   createdById: string | null;
-  createdBy: { id: string; name: string } | null;
-  assignee: { id: string; name: string } | null;
-  participants: { user: { id: string; name: string } }[];
+  createdBy: { id: string; name: string; avatarUpdatedAt?: Date | null } | null;
+  assignee: { id: string; name: string; avatarUpdatedAt?: Date | null } | null;
+  participants: {
+    user: { id: string; name: string; avatarUpdatedAt?: Date | null };
+  }[];
   labels: { label: { id: string; name: string; colorHex: string } }[];
 }
 
@@ -153,7 +159,7 @@ export class TaskDetailService {
         select: {
           firstViewedAt: true,
           lastViewedAt: true,
-          user: { select: { id: true, name: true } },
+          user: { select: { id: true, name: true, avatarUpdatedAt: true } },
         },
       }),
       this.prisma.taskAttachment.findMany({
@@ -549,7 +555,7 @@ function toDetail(
   visualizacoes: {
     firstViewedAt: Date;
     lastViewedAt: Date;
-    user: { id: string; name: string };
+    user: { id: string; name: string; avatarUpdatedAt?: Date | null };
   }[],
   anexos: {
     id: string;
@@ -572,9 +578,34 @@ function toDetail(
     completed_at: tarefa.completedAt,
     position: tarefa.position,
     created_at: tarefa.createdAt,
-    created_by: tarefa.createdBy,
-    assignee: tarefa.assignee,
-    participants: tarefa.participants.map((participante) => participante.user),
+    created_by: tarefa.createdBy
+      ? {
+          id: tarefa.createdBy.id,
+          name: tarefa.createdBy.name,
+          avatar_url: buildUserAvatarUrl(
+            tarefa.createdBy.id,
+            tarefa.createdBy.avatarUpdatedAt,
+          ),
+        }
+      : null,
+    assignee: tarefa.assignee
+      ? {
+          id: tarefa.assignee.id,
+          name: tarefa.assignee.name,
+          avatar_url: buildUserAvatarUrl(
+            tarefa.assignee.id,
+            tarefa.assignee.avatarUpdatedAt,
+          ),
+        }
+      : null,
+    participants: tarefa.participants.map((participante) => ({
+      id: participante.user.id,
+      name: participante.user.name,
+      avatar_url: buildUserAvatarUrl(
+        participante.user.id,
+        participante.user.avatarUpdatedAt,
+      ),
+    })),
     labels: tarefa.labels.map((vinculo) => ({
       id: vinculo.label.id,
       name: vinculo.label.name,
@@ -594,6 +625,10 @@ function toDetail(
     views: visualizacoes.map((visualizacao) => ({
       user_id: visualizacao.user.id,
       name: visualizacao.user.name,
+      avatar_url: buildUserAvatarUrl(
+        visualizacao.user.id,
+        visualizacao.user.avatarUpdatedAt,
+      ),
       first_viewed_at: visualizacao.firstViewedAt,
       last_viewed_at: visualizacao.lastViewedAt,
     })),

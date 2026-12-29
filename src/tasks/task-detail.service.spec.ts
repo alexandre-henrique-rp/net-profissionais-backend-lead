@@ -234,9 +234,13 @@ describe('TaskDetailService', () => {
 
       expect(detalhe.title).toBe('Enviar proposta');
       expect(detalhe.description).toBe('Apresentação da proposta comercial');
-      expect(detalhe.assignee).toEqual({ id: USER_ID, name: 'Ana Vendedora' });
+      expect(detalhe.assignee).toEqual({
+        id: USER_ID,
+        name: 'Ana Vendedora',
+        avatar_url: null,
+      });
       expect(detalhe.participants).toEqual([
-        { id: OUTRO_MEMBRO_ID, name: 'Carlos Dias' },
+        { id: OUTRO_MEMBRO_ID, name: 'Carlos Dias', avatar_url: null },
       ]);
       expect(detalhe.labels).toEqual([
         { id: LABEL_ID, name: 'Urgente', color_hex: '#ef4444' },
@@ -252,6 +256,7 @@ describe('TaskDetailService', () => {
       expect(detalhe.created_by).toEqual({
         id: USER_ID,
         name: 'Ana Vendedora',
+        avatar_url: null,
       });
     });
 
@@ -432,7 +437,7 @@ describe('TaskDetailService', () => {
         { id: LABEL_ID, name: 'Urgente', color_hex: '#ef4444' },
       ]);
       expect(restaurada.participants).toEqual([
-        { id: OUTRO_MEMBRO_ID, name: 'Carlos Dias' },
+        { id: OUTRO_MEMBRO_ID, name: 'Carlos Dias', avatar_url: null },
       ]);
     });
 

@@ -1,4 +1,5 @@
 import { digitsOrNull } from '../common/text/digits.js';
+import { buildUserAvatarUrl } from '../common/avatar.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { TIMELINE_NOTES_LIMIT } from './lead-detail.constants.js';
 
@@ -17,7 +18,9 @@ import { TIMELINE_NOTES_LIMIT } from './lead-detail.constants.js';
 export function leadDetailInclude(tenantId: string) {
   return {
     stage: true,
-    assignedUser: { select: { id: true, name: true, email: true } },
+    assignedUser: {
+      select: { id: true, name: true, email: true, avatarUpdatedAt: true },
+    },
     lead: {
       include: {
         contacts: {
@@ -30,7 +33,9 @@ export function leadDetailInclude(tenantId: string) {
     timelineNotes: {
       orderBy: { createdAt: 'desc' },
       take: TIMELINE_NOTES_LIMIT,
-      include: { user: { select: { id: true, name: true } } },
+      include: {
+        user: { select: { id: true, name: true, avatarUpdatedAt: true } },
+      },
     },
   } satisfies Prisma.TenantLeadInclude;
 }
@@ -55,6 +60,7 @@ export interface LeadDetailAssignedUser {
   id: string;
   name: string;
   email: string;
+  avatar_url?: string | null;
 }
 
 /** Identidade da empresa (`Lead`) — base das abas 2 e 3. */
@@ -96,7 +102,7 @@ export interface TimelineNoteResponse {
   updated_at: Date | null;
   /** Nome do autor no momento da escrita — sobrevive à exclusão. */
   author_name: string | null;
-  user: { id: string; name: string } | null;
+  user: { id: string; name: string; avatar_url?: string | null } | null;
 }
 
 /** Sócio/decisor do lead (aba 2). */
@@ -192,7 +198,7 @@ export function toTimelineNoteResponse(note: {
   createdAt: Date;
   updatedAt?: Date | null;
   authorName?: string | null;
-  user: { id: string; name: string } | null;
+  user: { id: string; name: string; avatarUpdatedAt?: Date | null } | null;
 }): TimelineNoteResponse {
   return {
     id: note.id,
@@ -202,7 +208,16 @@ export function toTimelineNoteResponse(note: {
     created_at: note.createdAt,
     updated_at: note.updatedAt ?? null,
     author_name: note.authorName ?? note.user?.name ?? null,
-    user: note.user,
+    user: note.user
+      ? {
+          id: note.user.id,
+          name: note.user.name,
+          avatar_url: buildUserAvatarUrl(
+            note.user.id,
+            note.user.avatarUpdatedAt,
+          ),
+        }
+      : null,
   };
 }
 
@@ -266,6 +281,10 @@ export function toLeadDetailResponse(row: LeadDetailRow): LeadDetailResponse {
           id: row.assignedUser.id,
           name: row.assignedUser.name,
           email: row.assignedUser.email,
+          avatar_url: buildUserAvatarUrl(
+            row.assignedUser.id,
+            row.assignedUser.avatarUpdatedAt,
+          ),
         }
       : null,
     lead: company,

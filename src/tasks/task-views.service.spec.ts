@@ -109,12 +109,14 @@ describe('TaskViewsService', () => {
       {
         user_id: USER_ID,
         name: 'Ana Vendedora',
+        avatar_url: null,
         first_viewed_at: new Date('2026-12-15T10:00:00.000Z'),
         last_viewed_at: new Date('2026-12-15T14:00:00.000Z'),
       },
       {
         user_id: 'outro',
         name: 'Carlos Dias',
+        avatar_url: null,
         first_viewed_at: new Date('2026-12-14T09:00:00.000Z'),
         last_viewed_at: new Date('2026-12-14T09:00:00.000Z'),
       },

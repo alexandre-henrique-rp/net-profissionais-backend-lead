@@ -163,6 +163,8 @@ model User {
   /// Cor do colaborador na agenda e nos eventos que ele cria (ADR-007).
   /// Vem de uma paleta fixa e nunca repete entre pessoas do mesmo tenant.
   colorHex        String?         @db.VarChar(7)
+  /// Carimbo da última alteração do avatar (usado para cache-busting na URL).
+  avatarUpdatedAt DateTime?
   /// Percentual próprio de comissão; nulo usa o padrão da corporação (ASM-174).
   commissionRate  Decimal?        @db.Decimal(5, 2)
   lastLoginAt     DateTime?
@@ -196,9 +198,22 @@ model User {
   taskComments        TaskComment[]
   taskViews           TaskView[]
   taskReminders       TaskReminder[]
+  avatar              UserAvatar?
 
   // `@@unique` já cria o índice de busca por (tenantId, email).
   @@unique([tenantId, email])
+}
+
+/// Foto de perfil do colaborador (armazenada no PostgreSQL para sobreviver a deploys).
+model UserAvatar {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @unique @db.Uuid
+  mimeType  String   @db.VarChar(80)
+  sizeBytes Int
+  content   Bytes
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model Stage {

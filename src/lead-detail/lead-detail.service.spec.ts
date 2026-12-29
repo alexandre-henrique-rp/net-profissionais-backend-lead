@@ -308,6 +308,7 @@ describe('LeadDetailService', () => {
         id: USER_ID,
         name: 'Ana Vendedora',
         email: 'ana@netprofissionais.com.br',
+        avatar_url: null,
       });
 
       // Aba 1 — linha do tempo.
@@ -320,7 +321,7 @@ describe('LeadDetailService', () => {
           created_at: new Date('2026-10-27T14:30:00.000Z'),
           updated_at: null,
           author_name: 'Ana Vendedora',
-          user: { id: USER_ID, name: 'Ana Vendedora' },
+          user: { id: USER_ID, name: 'Ana Vendedora', avatar_url: null },
         },
       ]);
 
@@ -486,7 +487,9 @@ describe('LeadDetailService', () => {
       expect(include.timelineNotes).toEqual({
         orderBy: { createdAt: 'desc' },
         take: TIMELINE_NOTES_LIMIT,
-        include: { user: { select: { id: true, name: true } } },
+        include: {
+          user: { select: { id: true, name: true, avatarUpdatedAt: true } },
+        },
       });
       expect(TIMELINE_NOTES_LIMIT).toBe(100);
     });
@@ -529,7 +532,7 @@ describe('LeadDetailService', () => {
         created_at: new Date('2026-10-28T10:00:00.000Z'),
         updated_at: null,
         author_name: 'Ana Vendedora',
-        user: { id: USER_ID, name: 'Ana Vendedora' },
+        user: { id: USER_ID, name: 'Ana Vendedora', avatar_url: null },
       });
     });
 
