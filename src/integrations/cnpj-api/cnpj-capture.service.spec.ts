@@ -1,0 +1,261 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { PrismaService } from '../../prisma/prisma.service.js';
+import type { CnpjApiClient } from './cnpj-api.client.js';
+import type { CnpjApiQuotaInfo, CnpjApiRecord } from './cnpj-api.types.js';
+import { CnpjCaptureService } from './cnpj-capture.service.js';
+
+const QUOTA: CnpjApiQuotaInfo = {
+  quotaLimit: 1000000,
+  quotaRemaining: 999900,
+  rateLimitLimit: 600,
+  rateLimitRemaining: 599,
+};
+
+function makeRecord(cnpj: string, name: string): CnpjApiRecord {
+  return {
+    razao_social: name,
+    capital_social: '50000.00',
+    porte: { id: '01', descricao: 'Micro Empresa' },
+    estabelecimento: {
+      cnpj,
+      nome_fantasia: name,
+      situacao_cadastral: 'Ativa',
+      data_inicio_atividade: '2022-01-15',
+      ddd1: '31',
+      telefone1: '32220000',
+      email: 'contato@empresa.test',
+      estado: { sigla: 'MG', nome: 'Minas Gerais' },
+      cidade: { id: 4123, nome: 'BELO HORIZONTE' },
+      atividade_principal: { id: '6201501', descricao: 'Software' },
+    },
+    socios: [
+      {
+        nome: 'JOAO SOUZA',
+        qualificacao_socio: { descricao: 'Sócio-Administrador' },
+      },
+    ],
+  };
+}
+
+describe('CnpjCaptureService', () => {
+  it('busca, enriquece, sinaliza já existente no Pool e emite alerta SP', async () => {
+    const prisma = {
+      tenantLead: {
+        findMany: vi
+          .fn()
+          .mockResolvedValue([{ lead: { cnpj: '11111111000111' } }]),
+      },
+    };
+    const client = {
+      isEnabled: () => true,
+      getBaseUrl: () => 'https://cnpj.example.test',
+      getLastQuota: () => QUOTA,
+      searchCnpjs: vi.fn().mockResolvedValue({
+        response: {
+          paginacao: {
+            limite: 2,
+            total: 2,
+            total_limitado: false,
+            tem_proxima_pagina: false,
+            tem_pagina_anterior: false,
+            cursor_consulta_atual: null,
+            cursor_pagina_atual: 'c1',
+            proximo_cursor: null,
+            cursor_anterior: null,
+          },
+          filtros_aplicados: { estado_id: 'SP', atividade_id: '6201501' },
+          data: ['11111111000111', '22222222000122'],
+        },
+        quota: QUOTA,
+      }),
+      getCnpj: vi.fn(async (cnpj: string) => ({
+        record: makeRecord(cnpj, `Empresa ${cnpj.slice(-4)}`),
+        etag: '"e1"',
+        cached304: cnpj === '11111111000111',
+        quota: QUOTA,
+      })),
+    };
+
+    const service = new CnpjCaptureService(
+      prisma as unknown as PrismaService,
+      client as unknown as CnpjApiClient,
+    );
+
+    const result = await service.search('tenant-1', {
+      estado_id: 'SP',
+      atividade_id: '6201501',
+      limite: 2,
+    });
+
+    expect(result.warnings.length).toBeGreaterThan(0);
+    expect(result.items).toHaveLength(2);
+    expect(result.items[0].alreadyInPool).toBe(true);
+    expect(result.items[0].cached304).toBe(true);
+    expect(result.items[1].alreadyInPool).toBe(false);
+    expect(result.items[1].cached304).toBe(false);
+  });
+
+  it('percorre páginas com cursor em importBatch e ignora CNPJs já presentes no Pool', async () => {
+    const createdLead = {
+      id: 'tl-1',
+      tenantId: 'tenant-1',
+      leadId: 'lead-1',
+      stageId: 'stage-1',
+      assignedUserId: null,
+      creatorUserId: 'user-1',
+      status: 'AVAILABLE',
+      temperature: 'MORNO',
+      customSector: 'solar',
+      ticketValue: null,
+      contractValue: null,
+      proposalScope: null,
+      lossReason: null,
+      lastContactAt: null,
+      claimedAt: null,
+      wonAt: null,
+      createdAt: new Date('2026-12-29T10:00:00.000Z'),
+      updatedAt: new Date('2026-12-29T10:00:00.000Z'),
+      deletedAt: null,
+      lead: {
+        id: 'lead-1',
+        personType: 'PJ',
+        cnpj: '22222222000122',
+        cpf: null,
+        companyName: 'Empresa 0122',
+        tradeName: 'Empresa 0122',
+        primaryCnae: '6201501',
+        cnaeDescription: 'Software',
+        capitalSocial: 50000,
+        postalCode: null,
+        street: null,
+        number: null,
+        complement: null,
+        neighborhood: null,
+        city: 'BELO HORIZONTE',
+        state: 'MG',
+        sector: 'OUTROS',
+        companySize: 'ME',
+        temperature: 'MORNO',
+        createdAt: new Date('2026-12-29T10:00:00.000Z'),
+        updatedAt: new Date('2026-12-29T10:00:00.000Z'),
+        contacts: [],
+        specialDates: [],
+      },
+      stage: {
+        id: 'stage-1',
+        name: 'Novo Lead',
+        code: 'NOVO_LEAD',
+        colorHex: '#2563eb',
+        position: 0,
+      },
+      assignedUser: null,
+      creatorUser: { id: 'user-1', name: 'Captador' },
+    };
+
+    const tx = {
+      lead: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        create: vi.fn().mockResolvedValue({ id: 'lead-1' }),
+      },
+      tenantLead: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        create: vi.fn().mockResolvedValue(createdLead),
+      },
+      leadContact: {
+        count: vi.fn().mockResolvedValue(0),
+        createMany: vi.fn().mockResolvedValue({ count: 2 }),
+      },
+      leadTimelineNote: {
+        create: vi.fn().mockResolvedValue({}),
+      },
+    };
+
+    const prisma = {
+      stage: {
+        findFirst: vi.fn().mockResolvedValue({ id: 'stage-1' }),
+      },
+      tenantLead: {
+        findMany: vi
+          .fn()
+          // 1ª página: 111 já está no pool
+          .mockResolvedValueOnce([{ lead: { cnpj: '11111111000111' } }])
+          // 2ª página: 222 é novo
+          .mockResolvedValueOnce([])
+          // dentro de importCnpjs: nenhum dos coletados está no pool
+          .mockResolvedValueOnce([]),
+      },
+      $transaction: vi.fn(async (cb: (client: typeof tx) => unknown) => cb(tx)),
+    };
+
+    const searchCnpjs = vi
+      .fn()
+      .mockResolvedValueOnce({
+        response: {
+          paginacao: {
+            limite: 25,
+            total: 2,
+            total_limitado: false,
+            tem_proxima_pagina: true,
+            tem_pagina_anterior: false,
+            cursor_consulta_atual: null,
+            cursor_pagina_atual: 'p1',
+            proximo_cursor: 'cursor-p2',
+            cursor_anterior: null,
+          },
+          data: ['11111111000111'],
+        },
+        quota: QUOTA,
+      })
+      .mockResolvedValueOnce({
+        response: {
+          paginacao: {
+            limite: 25,
+            total: 2,
+            total_limitado: false,
+            tem_proxima_pagina: false,
+            tem_pagina_anterior: true,
+            cursor_consulta_atual: 'cursor-p2',
+            cursor_pagina_atual: 'p2',
+            proximo_cursor: null,
+            cursor_anterior: 'p1',
+          },
+          data: ['22222222000122'],
+        },
+        quota: QUOTA,
+      });
+
+    const client = {
+      isEnabled: () => true,
+      getBaseUrl: () => 'https://cnpj.example.test',
+      getLastQuota: () => QUOTA,
+      searchCnpjs,
+      getCnpj: vi.fn(async (cnpj: string) => ({
+        record: makeRecord(cnpj, `Empresa ${cnpj.slice(-4)}`),
+        etag: '"e2"',
+        cached304: false,
+        quota: QUOTA,
+      })),
+    };
+
+    const service = new CnpjCaptureService(
+      prisma as unknown as PrismaService,
+      client as unknown as CnpjApiClient,
+    );
+
+    const result = await service.importBatch('tenant-1', 'user-1', {
+      situacao_cadastral: '02',
+      max_leads: 1,
+      custom_sector: 'solar',
+    });
+
+    expect(result.pagesVisited).toBe(2);
+    expect(result.importedCount).toBe(1);
+    expect(result.skippedCount).toBe(0);
+    expect(result.hasMore).toBe(false);
+    expect(searchCnpjs).toHaveBeenNthCalledWith(
+      2,
+      { situacao_cadastral: '02' },
+      expect.objectContaining({ cursor: 'cursor-p2' }),
+    );
+  });
+});

@@ -1,5 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { RedisService } from '../../redis/redis.service.js';
+import { CnpjApiClient } from '../cnpj-api/cnpj-api.client.js';
+import { mapCnpjApiRecordToCnpjData } from '../cnpj-api/cnpj-api.mapper.js';
 import type { CnpjData } from './cnpj.types.js';
 
 /** Endpoint público da BrasilAPI usado no autopreenchimento do modal. */
@@ -55,7 +57,10 @@ export function normalizeCnpj(value: string | null | undefined): string | null {
 export class BrasilApiService {
   private readonly logger = new Logger(BrasilApiService.name);
 
-  constructor(private readonly redis: RedisService) {}
+  constructor(
+    private readonly redis: RedisService,
+    @Optional() private readonly cnpjApi?: CnpjApiClient,
+  ) {}
 
   async lookupCnpj(cnpj: string): Promise<CnpjData | null> {
     const normalized = normalizeCnpj(cnpj);
@@ -114,6 +119,19 @@ export class BrasilApiService {
   }
 
   private async fetchCnpj(cnpj: string): Promise<CnpjData | null> {
+    if (this.cnpjApi?.isEnabled()) {
+      try {
+        const own = await this.cnpjApi.getCnpj(cnpj);
+        if (own) {
+          return mapCnpjApiRecordToCnpjData(own.record);
+        }
+      } catch (error) {
+        this.logger.warn(
+          `API própria de CNPJ falhou para ${cnpj}: ${errorMessage(error)}; tentando BrasilAPI`,
+        );
+      }
+    }
+
     try {
       const response = await fetch(`${BRASIL_API_URL}/${cnpj}`, {
         headers: { Accept: 'application/json' },

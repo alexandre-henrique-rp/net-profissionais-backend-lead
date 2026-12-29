@@ -142,6 +142,23 @@ export class EnvironmentVariables {
   @IsOptional()
   @IsString()
   VAPID_SUBJECT?: string;
+
+  /**
+   * API própria de CNPJ (OAuth2 `client_credentials`) para captura e
+   * enriquecimento de leads. As três são opcionais: sem client id/secret a
+   * captura fica desligada e a API sobe normalmente.
+   */
+  @IsOptional()
+  @IsString()
+  CNPJ_API_BASE?: string;
+
+  @IsOptional()
+  @IsString()
+  CNPJ_API_CLIENT_ID?: string;
+
+  @IsOptional()
+  @IsString()
+  CNPJ_API_CLIENT_SECRET?: string;
 }
 
 /** Configuração validada e tipada que a aplicação usa. */
@@ -172,7 +189,15 @@ export interface AppEnv {
   VAPID_SUBJECT?: string;
   /** `true` só com as três variáveis VAPID preenchidas. */
   PUSH_ENABLED: boolean;
+  /** URL base normalizada (sem `/` no final) da API de CNPJ. */
+  CNPJ_API_BASE: string;
+  CNPJ_API_CLIENT_ID?: string;
+  CNPJ_API_CLIENT_SECRET?: string;
+  /** `true` quando client_id e client_secret da API de CNPJ estão preenchidos. */
+  CNPJ_API_ENABLED: boolean;
 }
+
+const DEFAULT_CNPJ_API_BASE = 'https://cnpj.kingdevtec.com';
 
 const DEFAULT_CORS_ORIGIN = 'http://localhost:5173';
 const DEFAULT_FRONTEND_URL = 'http://localhost:5173';
@@ -304,6 +329,15 @@ export function validateEnv(
       parsed.VAPID_PUBLIC_KEY &&
         parsed.VAPID_PRIVATE_KEY &&
         parsed.VAPID_SUBJECT,
+    ),
+    CNPJ_API_BASE: (parsed.CNPJ_API_BASE?.trim() || DEFAULT_CNPJ_API_BASE).replace(
+      /\/+$/,
+      '',
+    ),
+    CNPJ_API_CLIENT_ID: parsed.CNPJ_API_CLIENT_ID?.trim() || undefined,
+    CNPJ_API_CLIENT_SECRET: parsed.CNPJ_API_CLIENT_SECRET?.trim() || undefined,
+    CNPJ_API_ENABLED: Boolean(
+      parsed.CNPJ_API_CLIENT_ID?.trim() && parsed.CNPJ_API_CLIENT_SECRET?.trim(),
     ),
   };
 

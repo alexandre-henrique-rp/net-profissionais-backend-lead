@@ -15,6 +15,7 @@ export const REDIS_CLIENT = Symbol('REDIS_CLIENT');
 export const REDIS_KEYS = {
   session: (sessionId: string) => `sess:${sessionId}`,
   cnpjCache: (cnpj: string) => `cache:cnpj:${cnpj}`,
+  cnpjApiCache: (cnpj: string) => `cache:cnpjapi:${cnpj}`,
   loginRateLimit: (key: string) => `ratelimit:login:${key}`,
 } as const;
 
@@ -24,6 +25,8 @@ export const REDIS_TTL = {
   session: 15 * 24 * 60 * 60,
   /** Cache de CNPJ: 24 horas. */
   cnpjCache: 24 * 60 * 60,
+  /** Cache de CNPJ da API própria (aproveita ETag / 304): 7 dias. */
+  cnpjApiCache: 7 * 24 * 60 * 60,
   /** Janela de proteção contra força bruta no login: 15 minutos. */
   loginRateLimit: 15 * 60,
 } as const;
@@ -92,6 +95,18 @@ export class RedisService implements OnModuleDestroy {
 
   async getCnpjCache(cnpj: string): Promise<string | null> {
     return this.redis.get(REDIS_KEYS.cnpjCache(cnpj));
+  }
+
+  async setCnpjApiCache(
+    cnpj: string,
+    value: string,
+    ttl: number = REDIS_TTL.cnpjApiCache,
+  ): Promise<void> {
+    await this.redis.set(REDIS_KEYS.cnpjApiCache(cnpj), value, 'EX', ttl);
+  }
+
+  async getCnpjApiCache(cnpj: string): Promise<string | null> {
+    return this.redis.get(REDIS_KEYS.cnpjApiCache(cnpj));
   }
 
   /**

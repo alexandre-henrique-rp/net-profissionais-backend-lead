@@ -1,0 +1,241 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform, Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsBoolean,
+  IsEnum,
+  IsInt,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
+import { LeadTemperature } from '../../../generated/prisma/client.js';
+
+const DATE_ISO_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+const trimOrUndefined = ({ value }: { value: unknown }) => {
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
+/** Filtros oficiais suportados por `GET /v1/cnpj`. */
+export class CnpjCaptureFiltersDto {
+  @ApiPropertyOptional({ example: '6201501' })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  atividade_principal_id?: string;
+
+  @ApiPropertyOptional({ example: '6202300' })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  atividade_secundaria_id?: string;
+
+  @ApiPropertyOptional({ example: '6201501' })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  atividade_id?: string;
+
+  @ApiPropertyOptional({ example: '2062' })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(10)
+  natureza_juridica_id?: string;
+
+  @ApiPropertyOptional({ example: 'SOLAR' })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  razao_social?: string;
+
+  @ApiPropertyOptional({ example: 'VILLA' })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  nome_fantasia?: string;
+
+  @ApiPropertyOptional({ example: '105' })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(10)
+  pais_id?: string;
+
+  @ApiPropertyOptional({ example: 'MG' })
+  @Transform(({ value }) => {
+    if (typeof value !== 'string') return value;
+    const trimmed = value.trim().toUpperCase();
+    return trimmed.length > 0 ? trimmed : undefined;
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Z]{2}$/, { message: 'estado_id deve ter 2 letras (ex.: MG).' })
+  estado_id?: string;
+
+  @ApiPropertyOptional({ example: '9701' })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(15)
+  cidade_id?: string;
+
+  @ApiPropertyOptional({ example: '30140071' })
+  @Transform(({ value }) => {
+    if (typeof value !== 'string') return value;
+    const digits = value.replace(/\D/g, '');
+    return digits.length > 0 ? digits : undefined;
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(8)
+  cep?: string;
+
+  @ApiPropertyOptional({ example: '02' })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(4)
+  situacao_cadastral?: string;
+
+  @ApiPropertyOptional({ example: '2020-01-01' })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @Matches(DATE_ISO_PATTERN, {
+    message: 'data_situacao_cadastral_de deve estar no formato AAAA-MM-DD.',
+  })
+  data_situacao_cadastral_de?: string;
+
+  @ApiPropertyOptional({ example: '2026-12-31' })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @Matches(DATE_ISO_PATTERN, {
+    message: 'data_situacao_cadastral_ate deve estar no formato AAAA-MM-DD.',
+  })
+  data_situacao_cadastral_ate?: string;
+
+  @ApiPropertyOptional({ example: '01' })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(4)
+  porte_id?: string;
+
+  @ApiPropertyOptional({ example: 'CARLOS SILVA' })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  socio_nome?: string;
+
+  @ApiPropertyOptional({ example: '12345678901' })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  socio_cpf_cnpj?: string;
+
+  @ApiPropertyOptional({ example: '2020-01-01' })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @Matches(DATE_ISO_PATTERN, {
+    message: 'data_inicio_atividade_de deve estar no formato AAAA-MM-DD.',
+  })
+  data_inicio_atividade_de?: string;
+
+  @ApiPropertyOptional({ example: '2026-12-31' })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @Matches(DATE_ISO_PATTERN, {
+    message: 'data_inicio_atividade_ate deve estar no formato AAAA-MM-DD.',
+  })
+  data_inicio_atividade_ate?: string;
+}
+
+export class SearchCnpjCaptureDto extends CnpjCaptureFiltersDto {
+  @ApiPropertyOptional({ default: 20, minimum: 1, maximum: 100 })
+  @Type(() => Number)
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limite?: number;
+
+  @ApiPropertyOptional({ description: 'Cursor retornado na página anterior.' })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  cursor?: string;
+
+  @ApiPropertyOptional({
+    default: true,
+    description: 'Quando verdadeiro, consulta os dados completos de cada CNPJ (com cache ETag/304).',
+  })
+  @IsOptional()
+  @IsBoolean()
+  enrich?: boolean;
+}
+
+export class ImportCnpjCaptureDto {
+  @ApiProperty({ type: [String], example: ['00000000000191'] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @IsString({ each: true })
+  cnpjs!: string[];
+
+  @ApiPropertyOptional({ example: 'instaladores', maxLength: 80 })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  custom_sector?: string;
+
+  @ApiPropertyOptional({ enum: LeadTemperature, default: LeadTemperature.MORNO })
+  @IsOptional()
+  @IsEnum(LeadTemperature)
+  temperature?: LeadTemperature;
+}
+
+export class ImportBatchCnpjCaptureDto extends CnpjCaptureFiltersDto {
+  @ApiPropertyOptional({ default: 25, minimum: 1, maximum: 100 })
+  @Type(() => Number)
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  max_leads?: number;
+
+  @ApiPropertyOptional({ description: 'Cursor inicial para continuar uma captura anterior.' })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  cursor?: string;
+
+  @ApiPropertyOptional({ example: 'instaladores', maxLength: 80 })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  custom_sector?: string;
+
+  @ApiPropertyOptional({ enum: LeadTemperature, default: LeadTemperature.MORNO })
+  @IsOptional()
+  @IsEnum(LeadTemperature)
+  temperature?: LeadTemperature;
+}
