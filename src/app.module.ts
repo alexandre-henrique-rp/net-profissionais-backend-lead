@@ -26,6 +26,7 @@ import { CapturaLpModule } from './captura-lp/captura-lp.module.js';
 import { DashboardModule } from './dashboard/dashboard.module.js';
 import { FinanceModule } from './finance/finance.module.js';
 import { AisaModule } from './integrations/aisa/aisa.module.js';
+import { VoiceModule } from './voice/voice.module.js';
 import { MailModule } from './mail/mail.module.js';
 import { JwtAuthGuard } from './common/auth/jwt-auth.guard.js';
 import { RolesGuard } from './common/auth/roles.guard.js';
@@ -81,6 +82,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     DashboardModule,
     FinanceModule,
     AisaModule,
+    VoiceModule,
   ],
   controllers: [HealthController],
   providers: [
