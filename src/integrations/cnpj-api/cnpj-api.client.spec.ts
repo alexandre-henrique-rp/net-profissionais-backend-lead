@@ -319,4 +319,75 @@ describe('CnpjApiClient', () => {
       details: { retry_after_seconds: 12 },
     });
   });
+
+  it('cacheia listStates() e listCities() em memória quando nome não é informado', async () => {
+    const redis = makeRedis();
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      // token
+      .mockResolvedValueOnce(
+        makeJsonResponse({ access_token: 'tok-cache', expires_in: 3600 }),
+      )
+      // /v1/estados
+      .mockResolvedValueOnce(
+        makeJsonResponse({ total: 1, data: [{ id: 'SP', nome: 'São Paulo' }] }),
+      )
+      // /v1/cidades (todas)
+      .mockResolvedValueOnce(
+        makeJsonResponse({
+          estado_id: null,
+          total: 2,
+          data: [
+            { id: '7107', nome: 'SAO PAULO' },
+            { id: '4123', nome: 'BELO HORIZONTE' },
+          ],
+        }),
+      )
+      // /v1/cidades?estado_id=SP
+      .mockResolvedValueOnce(
+        makeJsonResponse({
+          estado_id: 'SP',
+          total: 1,
+          data: [{ id: '7107', nome: 'SAO PAULO' }],
+        }),
+      )
+      // /v1/cidades?estado_id=SP&nome=camp (não deve usar cache)
+      .mockResolvedValueOnce(
+        makeJsonResponse({
+          estado_id: 'SP',
+          total: 1,
+          data: [{ id: '6291', nome: 'CAMPINAS' }],
+        }),
+      );
+    globalThis.fetch = fetchMock;
+
+    const client = new CnpjApiClient(redis as unknown as RedisService);
+
+    expect(await client.listStates()).toEqual([{ id: 'SP', nome: 'São Paulo' }]);
+    expect(await client.listStates()).toEqual([{ id: 'SP', nome: 'São Paulo' }]);
+
+    expect(await client.listCities()).toEqual([
+      { id: '7107', nome: 'SAO PAULO' },
+      { id: '4123', nome: 'BELO HORIZONTE' },
+    ]);
+    expect(await client.listCities()).toEqual([
+      { id: '7107', nome: 'SAO PAULO' },
+      { id: '4123', nome: 'BELO HORIZONTE' },
+    ]);
+
+    expect(await client.listCities({ estado_id: 'SP' })).toEqual([
+      { id: '7107', nome: 'SAO PAULO' },
+    ]);
+    expect(await client.listCities({ estado_id: 'sp' })).toEqual([
+      { id: '7107', nome: 'SAO PAULO' },
+    ]);
+
+    // Com `nome` preenchido sempre consulta a API
+    expect(await client.listCities({ estado_id: 'SP', nome: 'camp' })).toEqual([
+      { id: '6291', nome: 'CAMPINAS' },
+    ]);
+
+    // 1 token + 1 estados + 1 cidades(all) + 1 cidades(SP) + 1 cidades(SP, nome=camp)
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+  });
 });

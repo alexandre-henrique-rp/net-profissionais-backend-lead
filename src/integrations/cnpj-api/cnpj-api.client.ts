@@ -23,6 +23,7 @@ const SINGLE_TIMEOUT_MS = 15_000;
 const SEARCH_TIMEOUT_MS = 25_000;
 const HEALTH_TIMEOUT_MS = 6_000;
 const HEALTH_CACHE_TTL_MS = 60_000;
+const CATALOG_CACHE_TTL_MS = 10 * 60 * 1000;
 const TOKEN_REFRESH_MARGIN_MS = 60_000;
 const DEFAULT_TOKEN_TTL_SEC = 3_600;
 const ALLOWED_FILTER_SET = new Set<string>(ALLOWED_CNPJ_FILTERS);
@@ -76,6 +77,12 @@ export class CnpjApiClient {
   private lastQuota: CnpjApiQuotaInfo | null = null;
   private cachedHealth: CnpjApiHealthResponse | null = null;
   private healthExpiresAt = 0;
+  private cachedStates: { data: CnpjApiStateItem[]; expiresAt: number } | null =
+    null;
+  private cachedCities = new Map<
+    string,
+    { data: CnpjApiCityItem[]; expiresAt: number }
+  >();
 
   constructor(private readonly redis: RedisService) {}
 
@@ -121,9 +128,14 @@ export class CnpjApiClient {
   async listStates(nome?: string): Promise<CnpjApiStateItem[]> {
     this.assertConfigured();
 
+    const trimmedNome = nome?.trim();
+    if (!trimmedNome && this.cachedStates && Date.now() < this.cachedStates.expiresAt) {
+      return this.cachedStates.data;
+    }
+
     const params = new URLSearchParams();
-    if (nome?.trim()) {
-      params.set('nome', nome.trim());
+    if (trimmedNome) {
+      params.set('nome', trimmedNome);
     }
     const qs = params.toString();
     const response = await this.authorizedFetch(`/v1/estados${qs ? `?${qs}` : ''}`, {
@@ -136,7 +148,11 @@ export class CnpjApiClient {
     }
 
     const payload = (await response.json()) as { data?: CnpjApiStateItem[] };
-    return payload.data ?? [];
+    const data = payload.data ?? [];
+    if (!trimmedNome) {
+      this.cachedStates = { data, expiresAt: Date.now() + CATALOG_CACHE_TTL_MS };
+    }
+    return data;
   }
 
   /** Catálogo de cidades (`GET /v1/cidades`) — não consome cota mensal. */
@@ -146,12 +162,23 @@ export class CnpjApiClient {
   } = {}): Promise<CnpjApiCityItem[]> {
     this.assertConfigured();
 
-    const params = new URLSearchParams();
-    if (options.estado_id?.trim()) {
-      params.set('estado_id', options.estado_id.trim().toUpperCase());
+    const normalizedState = options.estado_id?.trim().toUpperCase() ?? '';
+    const trimmedNome = options.nome?.trim();
+    const cacheKey = normalizedState || '__ALL__';
+
+    if (!trimmedNome) {
+      const cached = this.cachedCities.get(cacheKey);
+      if (cached && Date.now() < cached.expiresAt) {
+        return cached.data;
+      }
     }
-    if (options.nome?.trim()) {
-      params.set('nome', options.nome.trim());
+
+    const params = new URLSearchParams();
+    if (normalizedState) {
+      params.set('estado_id', normalizedState);
+    }
+    if (trimmedNome) {
+      params.set('nome', trimmedNome);
     }
     const qs = params.toString();
     const response = await this.authorizedFetch(`/v1/cidades${qs ? `?${qs}` : ''}`, {
@@ -164,7 +191,14 @@ export class CnpjApiClient {
     }
 
     const payload = (await response.json()) as { data?: CnpjApiCityItem[] };
-    return payload.data ?? [];
+    const data = payload.data ?? [];
+    if (!trimmedNome) {
+      this.cachedCities.set(cacheKey, {
+        data,
+        expiresAt: Date.now() + CATALOG_CACHE_TTL_MS,
+      });
+    }
+    return data;
   }
 
   /** Catálogo de CNAEs (`GET /v1/cnaes`) — não consome cota mensal. */
