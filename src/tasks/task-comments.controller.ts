@@ -15,6 +15,7 @@ import {
 } from '@nestjs/swagger';
 import type { AuthUser } from '../common/auth/auth.types.js';
 import { CurrentUser } from '../common/auth/current-user.decorator.js';
+import { MarkCommentsViewedDto } from '../common/dto/mark-comments-viewed.dto.js';
 import {
   CreateTaskCommentDto,
   UpdateTaskCommentDto,
@@ -48,6 +49,20 @@ export class TaskCommentsController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.comments.create(user, id, dto);
+  }
+
+  @Post(':id/comments/views')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Registra visualizações em lote por comentário da tarefa',
+  })
+  @ApiResponse({ status: 200, description: 'Visualizações atualizadas.' })
+  markViewed(
+    @Param('id') id: string,
+    @Body() dto: MarkCommentsViewedDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.comments.markViewed(user, id, dto);
   }
 
   @Patch(':id/comments/:commentId')

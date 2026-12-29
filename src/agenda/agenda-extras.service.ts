@@ -1,9 +1,15 @@
 import { extname } from 'node:path';
 import { Injectable } from '@nestjs/common';
 import type { AuthUser } from '../common/auth/auth.types.js';
+import { buildUserAvatarUrl } from '../common/avatar.js';
+import type {
+  CommentViewItemResponse,
+  MarkCommentsViewedDto,
+} from '../common/dto/mark-comments-viewed.dto.js';
 import { BusinessException } from '../common/errors/business.exception.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { RealtimeEventsService } from '../realtime/realtime-events.service.js';
+import { buildCommentViews } from '../tasks/task-comments.service.js';
 import type { AgendaScopeValue } from './dto/agenda-event.dto.js';
 import type {
   CreateAgendaCommentDto,
@@ -79,7 +85,9 @@ export interface AgendaCommentResponse {
   content: string;
   author_id: string | null;
   author_name: string;
+  author_avatar_url?: string | null;
   created_at: Date;
+  views?: CommentViewItemResponse[];
 }
 
 export interface AgendaAttachmentResponse {
@@ -170,6 +178,16 @@ export class AgendaExtrasService {
             userId: true,
             authorName: true,
             createdAt: true,
+            user: { select: { avatarUpdatedAt: true } },
+            views: {
+              orderBy: [{ viewedAt: 'asc' }],
+              select: {
+                viewedAt: true,
+                user: {
+                  select: { id: true, name: true, avatarUpdatedAt: true },
+                },
+              },
+            },
           },
           orderBy: [{ createdAt: 'asc' }],
         },
@@ -331,6 +349,29 @@ export class AgendaExtrasService {
         userId: user.userId,
         authorName,
         content: dto.content,
+        // Registra automaticamente o autor como visualizador do comentário.
+        views: {
+          create: {
+            userId: user.userId,
+          },
+        },
+      },
+      select: {
+        id: true,
+        content: true,
+        userId: true,
+        authorName: true,
+        createdAt: true,
+        user: { select: { avatarUpdatedAt: true } },
+        views: {
+          orderBy: [{ viewedAt: 'asc' }],
+          select: {
+            viewedAt: true,
+            user: {
+              select: { id: true, name: true, avatarUpdatedAt: true },
+            },
+          },
+        },
       },
     });
 
@@ -341,6 +382,68 @@ export class AgendaExtrasService {
       evento.ownerUserId,
     );
     return toCommentResponse(criado);
+  }
+
+  /** `POST /agenda/:id/comments/views` — registra leitura em lote por comentário do evento. */
+  async markCommentsViewed(
+    user: AuthUser,
+    eventId: string,
+    dto: MarkCommentsViewedDto,
+  ): Promise<{ comment_id: string; views: CommentViewItemResponse[] }[]> {
+    const evento = await this.loadEvent(user.tenantId, eventId);
+    this.assertCanView(user, evento);
+
+    const uuidRegex =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const unicos = [...new Set(dto.comment_ids.filter((id) => uuidRegex.test(id)))];
+
+    if (unicos.length === 0) return [];
+
+    const validos = await this.prisma.agendaEventComment.findMany({
+      where: { eventId, id: { in: unicos } },
+      select: { id: true },
+    });
+
+    if (validos.length === 0) return [];
+
+    const agora = new Date();
+    await this.prisma.agendaEventCommentView.createMany({
+      data: validos.map((comentario) => ({
+        commentId: comentario.id,
+        userId: user.userId,
+        viewedAt: agora,
+      })),
+      skipDuplicates: true,
+    });
+
+    const atualizados = await this.prisma.agendaEventComment.findMany({
+      where: { eventId, id: { in: validos.map((c) => c.id) } },
+      select: {
+        id: true,
+        content: true,
+        userId: true,
+        authorName: true,
+        createdAt: true,
+        user: { select: { avatarUpdatedAt: true } },
+        views: {
+          orderBy: [{ viewedAt: 'asc' }],
+          select: {
+            viewedAt: true,
+            user: {
+              select: { id: true, name: true, avatarUpdatedAt: true },
+            },
+          },
+        },
+      },
+    });
+
+    return atualizados.map((comentario) => {
+      const response = toCommentResponse(comentario);
+      return {
+        comment_id: response.id,
+        views: response.views ?? [],
+      };
+    });
   }
 
   /** `DELETE /agenda/:id/comments/:commentId` — autor do comentário, dono do evento ou Admin. */
@@ -747,13 +850,22 @@ function toCommentResponse(comment: {
   userId: string | null;
   authorName: string;
   createdAt: Date;
+  user?: { avatarUpdatedAt?: Date | null } | null;
+  views?: {
+    viewedAt: Date;
+    user: { id: string; name: string; avatarUpdatedAt?: Date | null };
+  }[];
 }): AgendaCommentResponse {
   return {
     id: comment.id,
     content: comment.content,
     author_id: comment.userId,
     author_name: comment.authorName,
+    author_avatar_url: comment.userId
+      ? buildUserAvatarUrl(comment.userId, comment.user?.avatarUpdatedAt)
+      : null,
     created_at: comment.createdAt,
+    views: buildCommentViews(comment),
   };
 }
 

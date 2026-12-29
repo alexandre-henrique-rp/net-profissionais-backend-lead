@@ -197,6 +197,8 @@ model User {
   taskParticipations  TaskParticipant[]
   taskComments        TaskComment[]
   taskViews           TaskView[]
+  taskCommentViews    TaskCommentView[]
+  agendaCommentViews  AgendaEventCommentView[]
   taskReminders       TaskReminder[]
   avatar              UserAvatar?
 
@@ -383,10 +385,25 @@ model AgendaEventComment {
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
-  event AgendaEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  user  User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  event AgendaEvent              @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user  User?                    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  views AgendaEventCommentView[]
 
   @@index([eventId, createdAt])
+}
+
+/// Visualização de um comentário de agendamento: quem leu e quando.
+model AgendaEventCommentView {
+  id        String   @id @default(uuid()) @db.Uuid
+  commentId String   @db.Uuid
+  userId    String   @db.Uuid
+  viewedAt  DateTime @default(now())
+
+  comment AgendaEventComment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  user    User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([commentId, userId])
+  @@index([userId])
 }
 
 /// Arquivo anexado a um evento da agenda (armazenado no PostgreSQL para sobreviver a deploys).
@@ -845,10 +862,25 @@ model TaskComment {
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
-  task Task  @relation(fields: [taskId], references: [id], onDelete: Cascade)
-  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+  task  Task              @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user  User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
+  views TaskCommentView[]
 
   @@index([taskId, createdAt])
+}
+
+/// Visualização de um comentário de tarefa: quem leu aquele comentário e quando.
+model TaskCommentView {
+  id        String   @id @default(uuid()) @db.Uuid
+  commentId String   @db.Uuid
+  userId    String   @db.Uuid
+  viewedAt  DateTime @default(now())
+
+  comment TaskComment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  user    User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([commentId, userId])
+  @@index([userId])
 }
 
 /// Visualização de uma tarefa: quem abriu e quando.

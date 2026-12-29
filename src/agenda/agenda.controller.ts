@@ -24,6 +24,7 @@ import {
 } from '@nestjs/swagger';
 import type { AuthUser } from '../common/auth/auth.types.js';
 import { CurrentUser } from '../common/auth/current-user.decorator.js';
+import { MarkCommentsViewedDto } from '../common/dto/mark-comments-viewed.dto.js';
 import { Roles } from '../common/auth/roles.decorator.js';
 import {
   AgendaQueryDto,
@@ -266,6 +267,21 @@ export class AgendaController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.extras.createComment(user, id, dto);
+  }
+
+  @Post(':id/comments/views')
+  @HttpCode(200)
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
+  @ApiOperation({
+    summary: 'Registra visualizações em lote por comentário do agendamento',
+  })
+  @ApiResponse({ status: 200, description: 'Visualizações atualizadas.' })
+  markCommentsViewed(
+    @Param('id') id: string,
+    @Body() dto: MarkCommentsViewedDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.extras.markCommentsViewed(user, id, dto);
   }
 
   @Delete(':id/comments/:commentId')

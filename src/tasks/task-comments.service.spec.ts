@@ -143,6 +143,7 @@ describe('TaskCommentsService', () => {
             userId: CRIADOR_ID,
             authorName: 'Ana Vendedora',
             content: 'Cliente pediu para revisar os valores.',
+            views: { create: { userId: CRIADOR_ID } },
           },
         }),
       );
@@ -241,6 +242,106 @@ describe('TaskCommentsService', () => {
 
       expect(erro.getStatus()).toBe(404);
       expect(erro.code).toBe('TASK_COMMENT_NOT_FOUND');
+    });
+  });
+
+  describe('visualizações por comentário', () => {
+    it('registra visualizações independentes por comentário (ex.: 1 com autor+3 vendedores e 2 com autor+1 vendedor)', async () => {
+      const C1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+      const C2 = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+      const C3 = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+      const createMany = vi.fn(async () => ({ count: 2 }));
+      (
+        prisma as unknown as {
+          taskCommentView: { createMany: typeof createMany };
+        }
+      ).taskCommentView = { createMany };
+
+      const comentariosComViews = [
+        {
+          id: C1,
+          taskId: TAREFA_ID,
+          userId: CRIADOR_ID,
+          authorName: 'Ana Vendedora',
+          content: 'Comentário 1',
+          createdAt: new Date('2026-12-29T10:00:00.000Z'),
+          updatedAt: new Date('2026-12-29T10:00:00.000Z'),
+          views: [
+            {
+              viewedAt: new Date('2026-12-29T10:00:00.000Z'),
+              user: { id: CRIADOR_ID, name: 'Ana Vendedora' },
+            },
+            {
+              viewedAt: new Date('2026-12-29T10:05:00.000Z'),
+              user: { id: 'v1', name: 'Vendedor 1' },
+            },
+            {
+              viewedAt: new Date('2026-12-29T10:06:00.000Z'),
+              user: { id: 'v2', name: 'Vendedor 2' },
+            },
+            {
+              viewedAt: new Date('2026-12-29T10:07:00.000Z'),
+              user: { id: 'v3', name: 'Vendedor 3' },
+            },
+          ],
+        },
+        {
+          id: C2,
+          taskId: TAREFA_ID,
+          userId: CRIADOR_ID,
+          authorName: 'Ana Vendedora',
+          content: 'Comentário 2',
+          createdAt: new Date('2026-12-29T11:00:00.000Z'),
+          updatedAt: new Date('2026-12-29T11:00:00.000Z'),
+          views: [
+            {
+              viewedAt: new Date('2026-12-29T11:00:00.000Z'),
+              user: { id: CRIADOR_ID, name: 'Ana Vendedora' },
+            },
+            {
+              viewedAt: new Date('2026-12-29T11:05:00.000Z'),
+              user: { id: 'v1', name: 'Vendedor 1' },
+            },
+          ],
+        },
+        {
+          id: C3,
+          taskId: TAREFA_ID,
+          userId: CRIADOR_ID,
+          authorName: 'Ana Vendedora',
+          content: 'Comentário 3',
+          createdAt: new Date('2026-12-29T12:00:00.000Z'),
+          updatedAt: new Date('2026-12-29T12:00:00.000Z'),
+          views: [
+            {
+              viewedAt: new Date('2026-12-29T12:00:00.000Z'),
+              user: { id: CRIADOR_ID, name: 'Ana Vendedora' },
+            },
+            {
+              viewedAt: new Date('2026-12-29T12:05:00.000Z'),
+              user: { id: 'v1', name: 'Vendedor 1' },
+            },
+          ],
+        },
+      ];
+
+      prisma.taskComment.findMany.mockResolvedValue(comentariosComViews);
+
+      const resultado = await service.markViewed(responsavel, TAREFA_ID, {
+        comment_ids: [C1, C2, C3],
+      });
+
+      expect(createMany).toHaveBeenCalledWith({
+        data: expect.arrayContaining([
+          expect.objectContaining({ commentId: C1, userId: responsavel.userId }),
+          expect.objectContaining({ commentId: C2, userId: responsavel.userId }),
+          expect.objectContaining({ commentId: C3, userId: responsavel.userId }),
+        ]),
+        skipDuplicates: true,
+      });
+      expect(resultado[0].views).toHaveLength(4);
+      expect(resultado[1].views).toHaveLength(2);
+      expect(resultado[2].views).toHaveLength(2);
     });
   });
 });

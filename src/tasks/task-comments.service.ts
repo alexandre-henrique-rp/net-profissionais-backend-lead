@@ -1,5 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import type { AuthUser } from '../common/auth/auth.types.js';
+import { buildUserAvatarUrl } from '../common/avatar.js';
+import type {
+  CommentViewItemResponse,
+  MarkCommentsViewedDto,
+} from '../common/dto/mark-comments-viewed.dto.js';
 import { BusinessException } from '../common/errors/business.exception.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type {
@@ -18,9 +23,11 @@ export interface TaskCommentResponse {
   author_id: string | null;
   /** Nome congelado no momento da escrita. */
   author_name: string;
+  author_avatar_url?: string | null;
   content: string;
   created_at: Date;
   updated_at: Date;
+  views?: CommentViewItemResponse[];
 }
 
 const COMMENT_SELECT = {
@@ -31,7 +38,15 @@ const COMMENT_SELECT = {
   content: true,
   createdAt: true,
   updatedAt: true,
-} as const;
+  user: { select: { avatarUpdatedAt: true } },
+  views: {
+    orderBy: [{ viewedAt: 'asc' as const }],
+    select: {
+      viewedAt: true,
+      user: { select: { id: true, name: true, avatarUpdatedAt: true } },
+    },
+  },
+};
 
 interface Comentario {
   id: string;
@@ -41,6 +56,11 @@ interface Comentario {
   content: string;
   createdAt: Date;
   updatedAt: Date;
+  user?: { avatarUpdatedAt?: Date | null } | null;
+  views?: {
+    viewedAt: Date;
+    user: { id: string; name: string; avatarUpdatedAt?: Date | null };
+  }[];
 }
 
 interface TarefaVinculada {
@@ -93,11 +113,59 @@ export class TaskCommentsService {
         userId: user.userId,
         authorName: await this.authorName(user),
         content: dto.content,
+        // Registra automaticamente o autor como visualizador do próprio comentário.
+        views: {
+          create: {
+            userId: user.userId,
+          },
+        },
       },
       select: COMMENT_SELECT,
     });
 
     return toCommentResponse(criado);
+  }
+
+  /** `POST /tasks/:id/comments/views` — registra em lote quais comentários o usuário visualizou. */
+  async markViewed(
+    user: AuthUser,
+    taskId: string,
+    dto: MarkCommentsViewedDto,
+  ): Promise<{ comment_id: string; views: CommentViewItemResponse[] }[]> {
+    const tarefa = await this.loadTask(user, taskId);
+    const unicos = [...new Set(dto.comment_ids.filter(isUuid))];
+
+    if (unicos.length === 0) return [];
+
+    const validos = await this.prisma.taskComment.findMany({
+      where: { taskId: tarefa.id, id: { in: unicos } },
+      select: { id: true },
+    });
+
+    if (validos.length === 0) return [];
+
+    const agora = new Date();
+    await this.prisma.taskCommentView.createMany({
+      data: validos.map((comentario) => ({
+        commentId: comentario.id,
+        userId: user.userId,
+        viewedAt: agora,
+      })),
+      skipDuplicates: true,
+    });
+
+    const atualizados = await this.prisma.taskComment.findMany({
+      where: { taskId: tarefa.id, id: { in: validos.map((c) => c.id) } },
+      select: COMMENT_SELECT,
+    });
+
+    return atualizados.map((comentario) => {
+      const response = toCommentResponse(comentario);
+      return {
+        comment_id: response.id,
+        views: response.views ?? [],
+      };
+    });
   }
 
   /** `PATCH /tasks/:id/comments/:commentId` — autor ou Administrador. */
@@ -235,6 +303,44 @@ export class TaskCommentsService {
   }
 }
 
+/** Monta a lista de visualizações incluindo o autor em comentários legados sem registro. */
+export function buildCommentViews(comentario: {
+  userId: string | null;
+  authorName: string;
+  createdAt: Date;
+  user?: { avatarUpdatedAt?: Date | null } | null;
+  views?: {
+    viewedAt: Date;
+    user: { id: string; name: string; avatarUpdatedAt?: Date | null };
+  }[];
+}): CommentViewItemResponse[] {
+  const rawViews = Array.isArray(comentario.views) ? comentario.views : [];
+  const lista: CommentViewItemResponse[] = rawViews.map((view) => ({
+    user_id: view.user.id,
+    name: view.user.name,
+    avatar_url: buildUserAvatarUrl(view.user.id, view.user.avatarUpdatedAt),
+    viewed_at: view.viewedAt,
+  }));
+
+  // Comentário criado antes da tabela de views: exibe o autor com a data de criação.
+  if (
+    comentario.userId &&
+    !lista.some((item) => item.user_id === comentario.userId)
+  ) {
+    lista.unshift({
+      user_id: comentario.userId,
+      name: comentario.authorName,
+      avatar_url: buildUserAvatarUrl(
+        comentario.userId,
+        comentario.user?.avatarUpdatedAt,
+      ),
+      viewed_at: comentario.createdAt,
+    });
+  }
+
+  return lista;
+}
+
 /** `TaskComment` do Prisma → comentário como o painel exibe. */
 function toCommentResponse(comentario: Comentario): TaskCommentResponse {
   return {
@@ -242,8 +348,15 @@ function toCommentResponse(comentario: Comentario): TaskCommentResponse {
     task_id: comentario.taskId,
     author_id: comentario.userId,
     author_name: comentario.authorName,
+    author_avatar_url: comentario.userId
+      ? buildUserAvatarUrl(
+          comentario.userId,
+          comentario.user?.avatarUpdatedAt,
+        )
+      : null,
     content: comentario.content,
     created_at: comentario.createdAt,
     updated_at: comentario.updatedAt,
+    views: buildCommentViews(comentario),
   };
 }

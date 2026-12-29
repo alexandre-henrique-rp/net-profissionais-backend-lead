@@ -1,12 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import type { AuthUser } from '../common/auth/auth.types.js';
 import { buildUserAvatarUrl } from '../common/avatar.js';
+import type { CommentViewItemResponse } from '../common/dto/mark-comments-viewed.dto.js';
 import { BusinessException } from '../common/errors/business.exception.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { TaskPriorityValue, UpdateTaskDto } from './dto/task-board.dto.js';
 import type { LinkTaskLabelDto } from './dto/task-label.dto.js';
 import type { AddTaskParticipantDto } from './dto/task-participant.dto.js';
 import { TaskBoardService } from './task-board.service.js';
+import { buildCommentViews } from './task-comments.service.js';
 import { TASK_ERROR_CODES } from './task-errors.js';
 import { isUuid } from './task-ids.js';
 import { TaskPagesService } from './task-pages.service.js';
@@ -24,9 +26,11 @@ export interface TaskDetailComment {
   id: string;
   author_id: string | null;
   author_name: string;
+  author_avatar_url?: string | null;
   content: string;
   created_at: Date;
   updated_at: Date;
+  views?: CommentViewItemResponse[];
 }
 
 /** Quem já abriu a tarefa, com a primeira e a última vez. */
@@ -151,6 +155,14 @@ export class TaskDetailService {
           content: true,
           createdAt: true,
           updatedAt: true,
+          user: { select: { avatarUpdatedAt: true } },
+          views: {
+            orderBy: [{ viewedAt: 'asc' }],
+            select: {
+              viewedAt: true,
+              user: { select: { id: true, name: true, avatarUpdatedAt: true } },
+            },
+          },
         },
       }),
       this.prisma.taskView.findMany({
@@ -551,6 +563,11 @@ function toDetail(
     content: string;
     createdAt: Date;
     updatedAt: Date;
+    user?: { avatarUpdatedAt?: Date | null } | null;
+    views?: {
+      viewedAt: Date;
+      user: { id: string; name: string; avatarUpdatedAt?: Date | null };
+    }[];
   }[],
   visualizacoes: {
     firstViewedAt: Date;
@@ -618,9 +635,16 @@ function toDetail(
       id: comentario.id,
       author_id: comentario.userId,
       author_name: comentario.authorName,
+      author_avatar_url: comentario.userId
+        ? buildUserAvatarUrl(
+            comentario.userId,
+            comentario.user?.avatarUpdatedAt,
+          )
+        : null,
       content: comentario.content,
       created_at: comentario.createdAt,
       updated_at: comentario.updatedAt,
+      views: buildCommentViews(comentario),
     })),
     views: visualizacoes.map((visualizacao) => ({
       user_id: visualizacao.user.id,

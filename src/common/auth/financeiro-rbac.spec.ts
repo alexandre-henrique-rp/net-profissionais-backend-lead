@@ -59,6 +59,7 @@ const ACEITA: Rota[] = [
     'updateSubtask',
     'deleteSubtask',
     'createComment',
+    'markCommentsViewed',
     'deleteComment',
     'uploadAttachment',
     'downloadAttachment',
@@ -164,7 +165,7 @@ const NEGA: Rota[] = [
 
 describe('matriz de acesso do Financeiro', () => {
   it('abre ao Financeiro só as rotas da matriz do doc 09 §14 @spec:AC-469', () => {
-    expect(ACEITA).toHaveLength(38);
+    expect(ACEITA).toHaveLength(39);
 
     for (const rota of ACEITA) {
       const papeis = papeisDa(rota);
