@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { BusinessException } from '../../common/errors/business.exception.js';
 import { env } from '../../config/env.js';
 import { RedisService } from '../../redis/redis.service.js';
-import { normalizeCnpj } from '../brasilapi/brasilapi.service.js';
+import { normalizeCnpj } from '../../common/text/cnpj.js';
 import {
   ALLOWED_CNPJ_FILTERS,
   type CnpjApiFilterKey,

@@ -12,7 +12,7 @@ import {
   type TenantLeadResponse,
 } from '../../leads/leads.mapper.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
-import { normalizeCnpj } from '../brasilapi/brasilapi.service.js';
+import { normalizeCnpj } from '../../common/text/cnpj.js';
 import { CnpjApiClient } from './cnpj-api.client.js';
 import {
   buildMinimalCandidate,
