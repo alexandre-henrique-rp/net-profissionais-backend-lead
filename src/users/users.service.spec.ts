@@ -152,15 +152,41 @@ describe('UsersService', () => {
         where: { tenantId: TENANT_ID },
       });
 
-      expect(pagina.items).toEqual([item]);
+      expect(pagina.items).toEqual([{ ...item, avatarUrl: null }]);
       expect(pagina.items[0]).not.toHaveProperty('passwordHash');
       expect(pagina.items[0]).not.toHaveProperty('inviteToken');
+      expect(pagina.items[0]).not.toHaveProperty('avatarUpdatedAt');
       expect(pagina.meta).toEqual({
         page: 1,
         limit: 20,
         total: 1,
         has_more: false,
       });
+    });
+
+    it('mapeia avatarUpdatedAt para avatarUrl sem vazar a data bruta', async () => {
+      const avatarUpdatedAt = new Date('2026-12-29T10:00:00.000Z');
+      const item = {
+        id: TARGET_ID,
+        name: 'Ana Silva',
+        email: 'ana@tenant.com',
+        role: 'USUARIO',
+        operationalRole: 'VENDEDOR',
+        status: 'ACTIVE',
+        inviteExpiresAt: null,
+        lastLoginAt: null,
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        avatarUpdatedAt,
+      };
+      prisma.user.findMany.mockResolvedValue([item]);
+      prisma.user.count.mockResolvedValue(1);
+
+      const pagina = await service.list({}, TENANT_ID);
+
+      expect(pagina.items[0]).not.toHaveProperty('avatarUpdatedAt');
+      expect(pagina.items[0].avatarUrl).toBe(
+        `/users/${TARGET_ID}/avatar?v=${avatarUpdatedAt.getTime()}`,
+      );
     });
 
     it('aplica busca escapando os curingas do LIKE', async () => {
@@ -614,7 +640,7 @@ describe('UsersService', () => {
       expect(sessionService.destroyAllForUser).toHaveBeenCalledWith(TARGET_ID);
       // A sessão só cai depois do commit; antes disso o papel antigo ainda vale.
       expect(ordem).toEqual(['update', 'destroy']);
-      expect(resultado).toEqual(atualizado);
+      expect(resultado).toEqual({ ...atualizado, avatarUrl: null });
     });
 
     it('responde 422 ao ativar conta que ainda não definiu senha @spec:AC-059', async () => {

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import type { Prisma, User } from '../generated/prisma/client.js';
 import type { AuthUser } from '../common/auth/auth.types.js';
+import { buildUserAvatarUrl } from '../common/avatar.js';
 import { SessionService } from '../common/auth/session.service.js';
 import { escapeLikeTerm } from '../common/text/ilike.js';
 import { BusinessException } from '../common/errors/business.exception.js';
@@ -35,10 +36,24 @@ const USER_SELECT = {
   inviteExpiresAt: true,
   lastLoginAt: true,
   createdAt: true,
+  avatarUpdatedAt: true,
 } as const;
 
+type ManageableUserRow = Pick<User, keyof typeof USER_SELECT>;
+
 /** Usuário listado/editado pela gestão de colaboradores. */
-export type ManageableUser = Pick<User, keyof typeof USER_SELECT>;
+export type ManageableUser = Omit<ManageableUserRow, 'avatarUpdatedAt'> & {
+  avatarUrl: string | null;
+};
+
+/** Converte a linha do Prisma no contrato HTTP, trocando `avatarUpdatedAt` por `avatarUrl`. */
+function toManageableUser(row: ManageableUserRow): ManageableUser {
+  const { avatarUpdatedAt, ...rest } = row;
+  return {
+    ...rest,
+    avatarUrl: buildUserAvatarUrl(row.id, avatarUpdatedAt),
+  };
+}
 
 /** Resposta da listagem paginada. */
 export interface UsersPage {
@@ -149,7 +164,10 @@ export class UsersService {
       this.prisma.user.count({ where }),
     ]);
 
-    return { items, meta: buildPageMeta(page, limit, total) };
+    return {
+      items: items.map(toManageableUser),
+      meta: buildPageMeta(page, limit, total),
+    };
   }
 
   /** `POST /users/invite` — cria a conta pendente e envia o convite. */
@@ -336,7 +354,7 @@ export class UsersService {
       await this.sessionService.destroyAllForUser(target.id);
     }
 
-    return updated;
+    return toManageableUser(updated);
   }
 
   /**
