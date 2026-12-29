@@ -16,6 +16,7 @@ export const REDIS_KEYS = {
   session: (sessionId: string) => `sess:${sessionId}`,
   cnpjCache: (cnpj: string) => `cache:cnpj:${cnpj}`,
   cnpjApiCache: (cnpj: string) => `cache:cnpjapi:${cnpj}`,
+  voiceAssistant: (userId: string) => `voice:assistant:${userId}`,
   loginRateLimit: (key: string) => `ratelimit:login:${key}`,
 } as const;
 
@@ -107,6 +108,22 @@ export class RedisService implements OnModuleDestroy {
 
   async getCnpjApiCache(cnpj: string): Promise<string | null> {
     return this.redis.get(REDIS_KEYS.cnpjApiCache(cnpj));
+  }
+
+  async setVoiceAssistantMeta(
+    userId: string,
+    value: string,
+    ttl: number,
+  ): Promise<void> {
+    await this.redis.set(REDIS_KEYS.voiceAssistant(userId), value, 'EX', ttl);
+  }
+
+  async getVoiceAssistantMeta(userId: string): Promise<string | null> {
+    return this.redis.get(REDIS_KEYS.voiceAssistant(userId));
+  }
+
+  async deleteVoiceAssistantMeta(userId: string): Promise<void> {
+    await this.redis.del(REDIS_KEYS.voiceAssistant(userId));
   }
 
   /**

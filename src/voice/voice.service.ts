@@ -1,11 +1,18 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import {
   AgendaService,
   type AgendaEventResponse,
 } from '../agenda/agenda.service.js';
 import type { AuthUser } from '../common/auth/auth.types.js';
+import {
+  ASSISTANT_SESSION_TTL_SECONDS,
+  SessionService,
+} from '../common/auth/session.service.js';
 import { BusinessException } from '../common/errors/business.exception.js';
+import { env } from '../config/env.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { RedisService } from '../redis/redis.service.js';
 import { TaskAccessService } from '../tasks/task-access.service.js';
 import { TaskBoardService } from '../tasks/task-board.service.js';
 import {
@@ -38,9 +45,28 @@ export type VoiceCommandExecutionResult =
       task: TaskDetail;
     };
 
+export interface AssistantTokenStatus {
+  connected: boolean;
+  created_at: string | null;
+  expires_at: string | null;
+}
+
+export interface GeneratedAssistantToken {
+  token: string;
+  token_type: 'Bearer';
+  created_at: string;
+  expires_at: string;
+}
+
+interface StoredAssistantMeta {
+  sessionId: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
 /**
- * Interpreta e executa comandos por voz vindos do PWA (Web Speech API),
- * Siri / Apple Shortcuts ou Google Assistente.
+ * Interpreta e executa comandos por voz vindos de assistentes do celular
+ * (Siri / Apple Shortcuts, Google Assistente, Copilot/Cortana) e do PWA.
  */
 @Injectable()
 export class VoiceService {
@@ -51,10 +77,117 @@ export class VoiceService {
     private readonly taskPages: TaskPagesService,
     private readonly taskBoard: TaskBoardService,
     private readonly taskDetail: TaskDetailService,
+    @Optional() private readonly sessionService?: SessionService,
+    @Optional() private readonly jwtService?: JwtService,
+    @Optional() private readonly redis?: RedisService,
   ) {}
 
   parse(dto: ParseVoiceCommandDto, now?: Date): ParsedVoiceCommand {
     return parseVoiceCommand(dto.transcript, { mode: dto.mode, now });
+  }
+
+  async getAssistantTokenStatus(user: AuthUser): Promise<AssistantTokenStatus> {
+    const meta = await this.readAssistantMeta(user.userId);
+    if (!meta || !this.sessionService) {
+      return { connected: false, created_at: null, expires_at: null };
+    }
+
+    const active = await this.sessionService.read(meta.sessionId);
+    if (!active) {
+      await this.redis?.deleteVoiceAssistantMeta(user.userId);
+      return { connected: false, created_at: null, expires_at: null };
+    }
+
+    return {
+      connected: true,
+      created_at: meta.createdAt,
+      expires_at: meta.expiresAt,
+    };
+  }
+
+  async generateAssistantToken(
+    user: AuthUser,
+  ): Promise<GeneratedAssistantToken> {
+    if (!this.sessionService || !this.jwtService || !this.redis) {
+      throw new BusinessException(
+        503,
+        'VOICE_TOKEN_UNAVAILABLE',
+        'Geração de chave de assistente indisponível neste momento.',
+      );
+    }
+
+    const previous = await this.readAssistantMeta(user.userId);
+    if (previous?.sessionId) {
+      await this.sessionService.destroy(previous.sessionId);
+    }
+
+    const sessionId = await this.sessionService.create(
+      {
+        id: user.userId,
+        tenantId: user.tenantId,
+        role: user.role,
+        operationalRole: user.operationalRole,
+      },
+      ASSISTANT_SESSION_TTL_SECONDS,
+    );
+
+    const token = await this.jwtService.signAsync(
+      { sessionId, purpose: 'assistant' },
+      { secret: env().JWT_SECRET, expiresIn: '365d' },
+    );
+
+    const now = Date.now();
+    const createdAt = new Date(now).toISOString();
+    const expiresAt = new Date(
+      now + ASSISTANT_SESSION_TTL_SECONDS * 1000,
+    ).toISOString();
+
+    await this.redis.setVoiceAssistantMeta(
+      user.userId,
+      JSON.stringify({ sessionId, createdAt, expiresAt }),
+      ASSISTANT_SESSION_TTL_SECONDS,
+    );
+
+    return {
+      token,
+      token_type: 'Bearer',
+      created_at: createdAt,
+      expires_at: expiresAt,
+    };
+  }
+
+  async revokeAssistantToken(user: AuthUser): Promise<{ revoked: true }> {
+    const meta = await this.readAssistantMeta(user.userId);
+    if (meta?.sessionId && this.sessionService) {
+      await this.sessionService.destroy(meta.sessionId);
+    }
+    await this.redis?.deleteVoiceAssistantMeta(user.userId);
+    return { revoked: true };
+  }
+
+  private async readAssistantMeta(
+    userId: string,
+  ): Promise<StoredAssistantMeta | null> {
+    if (!this.redis) return null;
+    const raw = await this.redis.getVoiceAssistantMeta(userId);
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as Partial<StoredAssistantMeta>;
+      if (
+        typeof parsed.sessionId !== 'string' ||
+        typeof parsed.createdAt !== 'string' ||
+        typeof parsed.expiresAt !== 'string'
+      ) {
+        return null;
+      }
+      return {
+        sessionId: parsed.sessionId,
+        createdAt: parsed.createdAt,
+        expiresAt: parsed.expiresAt,
+      };
+    } catch {
+      return null;
+    }
   }
 
   async execute(
@@ -62,7 +195,9 @@ export class VoiceService {
     dto: ExecuteVoiceCommandDto,
     now?: Date,
   ): Promise<VoiceCommandExecutionResult> {
-    if (!dto.transcript && !dto.title) {
+    const spokenText = dto.transcript ?? dto.text ?? dto.comando;
+
+    if (!spokenText && !dto.title) {
       throw new BusinessException(
         400,
         'VOICE_EMPTY_COMMAND',
@@ -70,7 +205,7 @@ export class VoiceService {
       );
     }
 
-    const baseParsed = parseVoiceCommand(dto.transcript ?? dto.title ?? '', {
+    const baseParsed = parseVoiceCommand(spokenText ?? dto.title ?? '', {
       mode: dto.mode ?? dto.intent ?? 'auto',
       now,
     });

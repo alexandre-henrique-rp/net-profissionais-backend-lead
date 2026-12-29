@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Post } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../common/auth/current-user.decorator.js';
 import type { AuthUser } from '../common/auth/auth.types.js';
@@ -9,7 +9,8 @@ import {
 import { VoiceService } from './voice.service.js';
 
 /**
- * Endpoints de comando por voz (PWA Web Speech, Siri/Apple Shortcuts e Android).
+ * Endpoints de integração com assistentes de voz (Siri / Apple Shortcuts,
+ * Google Assistente, Copilot / Cortana) e PWA.
  *
  * Aceitam autenticação tanto por cookie `np_session` quanto por
  * `Authorization: Bearer <token>` (já tratado globalmente pelo `JwtAuthGuard`).
@@ -18,6 +19,35 @@ import { VoiceService } from './voice.service.js';
 @Controller('voice')
 export class VoiceController {
   constructor(private readonly voice: VoiceService) {}
+
+  @Get('assistant-token')
+  @ApiOperation({
+    summary: 'Consulta se há chave de assistente (Siri/Google) ativa para o usuário',
+  })
+  @ApiResponse({ status: 200, description: 'Status da chave de conexão.' })
+  getAssistantToken(@CurrentUser() user: AuthUser) {
+    return this.voice.getAssistantTokenStatus(user);
+  }
+
+  @Post('assistant-token')
+  @HttpCode(201)
+  @ApiOperation({
+    summary: 'Gera uma chave Bearer (365 dias) para Siri, Google Assistente e outros',
+  })
+  @ApiResponse({ status: 201, description: 'Chave criada (exibida uma única vez).' })
+  generateAssistantToken(@CurrentUser() user: AuthUser) {
+    return this.voice.generateAssistantToken(user);
+  }
+
+  @Delete('assistant-token')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Revoga a chave Bearer de assistentes do usuário autenticado',
+  })
+  @ApiResponse({ status: 200, description: 'Chave revogada.' })
+  revokeAssistantToken(@CurrentUser() user: AuthUser) {
+    return this.voice.revokeAssistantToken(user);
+  }
 
   @Post('parse')
   @HttpCode(200)

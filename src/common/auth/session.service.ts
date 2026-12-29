@@ -11,6 +11,9 @@ import type { AuthOperationalRole, AuthRole, AuthUser } from './auth.types.js';
 /** Nome do cookie HttpOnly que carrega o id da sessão. */
 export const SESSION_COOKIE_NAME = 'np_session';
 
+/** Validade da sessão dedicada aos assistentes de voz (Siri / Ok Google): 365 dias. */
+export const ASSISTANT_SESSION_TTL_SECONDS = 365 * 24 * 60 * 60;
+
 /** Índice `sess:user:<userId>` → ids de sessão abertos daquele usuário. */
 export const sessionIndexKey = (userId: string): string =>
   `sess:user:${userId}`;
@@ -75,8 +78,11 @@ export class SessionService {
     private readonly client?: SessionIndexClient,
   ) {}
 
-  /** Abre a sessão e devolve o id que vai no cookie. */
-  async create(user: SessionUser): Promise<string> {
+  /** Abre a sessão e devolve o id que vai no cookie (ou token Bearer). */
+  async create(
+    user: SessionUser,
+    ttlSeconds: number = REDIS_TTL.session,
+  ): Promise<string> {
     const sessionId = randomUUID();
 
     const authUser: AuthUser = {
@@ -89,8 +95,8 @@ export class SessionService {
       operationalRole: user.operationalRole as AuthOperationalRole,
     };
 
-    await this.redis.setSession(sessionId, JSON.stringify(authUser));
-    await this.index(user.id, sessionId);
+    await this.redis.setSession(sessionId, JSON.stringify(authUser), ttlSeconds);
+    await this.index(user.id, sessionId, Math.max(ttlSeconds, REDIS_TTL.session));
 
     return sessionId;
   }
@@ -197,7 +203,11 @@ export class SessionService {
    * `sess:<id>`), mas precisa de `error`: sem índice o usuário deixa de ser
    * revogável em massa até a sessão expirar sozinha.
    */
-  private async index(userId: string, sessionId: string): Promise<void> {
+  private async index(
+    userId: string,
+    sessionId: string,
+    ttlSeconds: number = REDIS_TTL.session,
+  ): Promise<void> {
     const client = this.client;
 
     if (!client?.sadd) {
@@ -206,7 +216,7 @@ export class SessionService {
 
     try {
       await client.sadd(sessionIndexKey(userId), sessionId);
-      await client.expire?.(sessionIndexKey(userId), REDIS_TTL.session);
+      await client.expire?.(sessionIndexKey(userId), ttlSeconds);
     } catch (error) {
       this.logger.error(
         `Falha ao indexar a sessão de ${userId}: ${(error as Error).message}`,

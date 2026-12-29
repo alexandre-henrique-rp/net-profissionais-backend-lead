@@ -63,6 +63,28 @@ export class ExecuteVoiceCommandDto {
   @MaxLength(500)
   transcript?: string;
 
+  @ApiPropertyOptional({
+    description: 'Alias opcional de `transcript` para integrações externas.',
+    maxLength: 500,
+  })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(500)
+  text?: string;
+
+  @ApiPropertyOptional({
+    description: 'Alias em português de `transcript` para assistentes e webhooks.',
+    maxLength: 500,
+  })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(500)
+  comando?: string;
+
   @ApiPropertyOptional({ enum: VOICE_MODES, default: 'auto' })
   @IsOptional()
   @IsIn(VOICE_MODES)

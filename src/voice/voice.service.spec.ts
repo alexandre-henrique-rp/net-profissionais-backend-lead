@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthUser } from '../common/auth/auth.types.js';
 import { BusinessException } from '../common/errors/business.exception.js';
 import { VoiceService } from './voice.service.js';
@@ -65,6 +65,25 @@ function makeService() {
     })),
   };
 
+  const sessionService = {
+    create: vi.fn().mockResolvedValue('sess-assistant-1'),
+    read: vi.fn().mockResolvedValue(USER),
+    destroy: vi.fn().mockResolvedValue(undefined),
+  };
+  const jwtService = {
+    signAsync: vi.fn().mockResolvedValue('jwt-assistant-token'),
+  };
+  const redisStore = new Map<string, string>();
+  const redis = {
+    getVoiceAssistantMeta: vi.fn(async (id: string) => redisStore.get(id) ?? null),
+    setVoiceAssistantMeta: vi.fn(async (id: string, value: string) => {
+      redisStore.set(id, value);
+    }),
+    deleteVoiceAssistantMeta: vi.fn(async (id: string) => {
+      redisStore.delete(id);
+    }),
+  };
+
   const service = new VoiceService(
     prisma as never,
     agenda as never,
@@ -72,13 +91,37 @@ function makeService() {
     taskPages as never,
     taskBoard as never,
     taskDetail as never,
+    sessionService as never,
+    jwtService as never,
+    redis as never,
   );
 
-  return { service, prisma, agenda, taskAccess, taskPages, taskBoard, taskDetail };
+  return {
+    service,
+    prisma,
+    agenda,
+    taskAccess,
+    taskPages,
+    taskBoard,
+    taskDetail,
+    sessionService,
+    jwtService,
+    redis,
+  };
 }
 
 describe('VoiceService', () => {
   const now = new Date('2026-12-29T13:00:00.000Z');
+  const originalEnv = { ...process.env };
+
+  beforeEach(() => {
+    process.env.DATABASE_URL = 'postgresql://user:pass@localhost:5432/db';
+    process.env.REDIS_URL = 'redis://localhost:6379';
+  });
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
+  });
 
   it('cria agendamento a partir do texto falado', async () => {
     const { service, agenda } = makeService();
@@ -151,5 +194,68 @@ describe('VoiceService', () => {
     await expect(service.execute(USER, {}, now)).rejects.toBeInstanceOf(
       BusinessException,
     );
+  });
+
+  it('aceita aliases text e comando vindos de Siri/Google/webhooks', async () => {
+    const { service, agenda } = makeService();
+
+    await service.execute(
+      USER,
+      { text: 'Agendar call amanhã às 10h' },
+      now,
+    );
+    await service.execute(
+      USER,
+      { comando: 'Agendar visita amanhã às 16h' },
+      now,
+    );
+
+    expect(agenda.create).toHaveBeenCalledTimes(2);
+    expect(agenda.create).toHaveBeenNthCalledWith(
+      1,
+      USER,
+      expect.objectContaining({ title: 'Call' }),
+    );
+    expect(agenda.create).toHaveBeenNthCalledWith(
+      2,
+      USER,
+      expect.objectContaining({ title: 'Visita' }),
+    );
+  });
+
+  it('gera, consulta status e revoga token Bearer de assistentes (revogando o anterior)', async () => {
+    const { service, sessionService, jwtService } = makeService();
+
+    expect(await service.getAssistantTokenStatus(USER)).toEqual({
+      connected: false,
+      created_at: null,
+      expires_at: null,
+    });
+
+    const first = await service.generateAssistantToken(USER);
+    expect(first.token).toBe('jwt-assistant-token');
+    expect(first.token_type).toBe('Bearer');
+    expect(sessionService.create).toHaveBeenCalledTimes(1);
+    expect(jwtService.signAsync).toHaveBeenCalledWith(
+      { sessionId: 'sess-assistant-1', purpose: 'assistant' },
+      expect.objectContaining({ expiresIn: '365d' }),
+    );
+
+    const status = await service.getAssistantTokenStatus(USER);
+    expect(status.connected).toBe(true);
+    expect(status.created_at).toBe(first.created_at);
+
+    sessionService.create.mockResolvedValueOnce('sess-assistant-2');
+    await service.generateAssistantToken(USER);
+    expect(sessionService.destroy).toHaveBeenCalledWith('sess-assistant-1');
+
+    const revoked = await service.revokeAssistantToken(USER);
+    expect(revoked).toEqual({ revoked: true });
+    expect(sessionService.destroy).toHaveBeenCalledWith('sess-assistant-2');
+    expect(await service.getAssistantTokenStatus(USER)).toEqual({
+      connected: false,
+      created_at: null,
+      expires_at: null,
+    });
   });
 });
