@@ -77,6 +77,8 @@ describe('TaskBoardService', () => {
     task: {
       findMany: ReturnType<typeof vi.fn>;
       update: ReturnType<typeof vi.fn>;
+      updateMany: ReturnType<typeof vi.fn>;
+      create: ReturnType<typeof vi.fn>;
     };
   };
   let pages: { assertCanReadPage: ReturnType<typeof vi.fn> };
@@ -87,6 +89,11 @@ describe('TaskBoardService', () => {
       task: {
         findMany: vi.fn(async () => []),
         update: vi.fn(async () => ({})),
+        updateMany: vi.fn(async () => ({ count: 2 })),
+        create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
+          ...tarefa(),
+          ...data,
+        })),
       },
     };
 
@@ -229,26 +236,31 @@ describe('TaskBoardService', () => {
   });
 
   describe('criação rápida', () => {
-    it('cria a tarefa no fim da coluna só com o título @spec:AC-376', async () => {
+    it('cria a tarefa no topo da coluna deslocando as existentes em +1 @spec:AC-376', async () => {
       const card = await service.createTask(membro, PAGE_ID, {
         title: 'Enviar proposta',
         column_id: COLUNA_A,
       });
 
-      expect(prisma.task.create).toHaveBeenCalledWith(
+      expect(tx.task.updateMany).toHaveBeenCalledWith({
+        where: { columnId: COLUNA_A, deletedAt: null },
+        data: { position: { increment: 1 } },
+      });
+      expect(tx.task.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: {
             tenantId: TENANT_ID,
             pageId: PAGE_ID,
             columnId: COLUNA_A,
             title: 'Enviar proposta',
-            position: 3,
+            position: 0,
             priority: 'NORMAL',
             createdById: USER_ID,
             completedAt: null,
           },
         }),
       );
+      expect(card.position).toBe(0);
       expect(card.subtasks_total).toBe(0);
       expect(card.completed_at).toBeNull();
     });
@@ -259,10 +271,11 @@ describe('TaskBoardService', () => {
         column_id: COLUNA_C,
       });
 
-      expect(prisma.task.create).toHaveBeenCalledWith(
+      expect(tx.task.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
             columnId: COLUNA_C,
+            position: 0,
             completedAt: expect.any(Date),
           }),
         }),
@@ -279,7 +292,7 @@ describe('TaskBoardService', () => {
 
       expect(erro.getStatus()).toBe(404);
       expect(erro.code).toBe('TASK_COLUMN_NOT_FOUND');
-      expect(prisma.task.create).not.toHaveBeenCalled();
+      expect(tx.task.create).not.toHaveBeenCalled();
     });
   });
 
@@ -312,6 +325,33 @@ describe('TaskBoardService', () => {
         position: 1,
         completed_at: null,
       });
+    });
+
+    it('reordena dentro da mesma coluna normalizando posições 0..n-1', async () => {
+      tx.task.findMany.mockResolvedValueOnce([
+        { id: TAREFA_1, position: 0 },
+        { id: 'tarefa-2', position: 1 },
+        { id: 'tarefa-3', position: 2 },
+      ]);
+
+      const movida = await service.moveTask(membro, TAREFA_1, {
+        column_id: COLUNA_A,
+        position: 2,
+      });
+
+      expect(tx.task.update).toHaveBeenCalledWith({
+        where: { id: TAREFA_1 },
+        data: { columnId: COLUNA_A, position: 2, completedAt: null },
+      });
+      expect(tx.task.update).toHaveBeenCalledWith({
+        where: { id: 'tarefa-2' },
+        data: { position: 0 },
+      });
+      expect(tx.task.update).toHaveBeenCalledWith({
+        where: { id: 'tarefa-3' },
+        data: { position: 1 },
+      });
+      expect(movida.position).toBe(2);
     });
 
     it('card que entra em coluna de concluído fica concluído @spec:AC-377', async () => {

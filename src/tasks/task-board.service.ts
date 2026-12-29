@@ -170,7 +170,7 @@ export class TaskBoardService {
     };
   }
 
-  /** `POST /tasks/pages/:id/tasks` — criação rápida: só o título, no fim da coluna. */
+  /** `POST /tasks/pages/:id/tasks` — criação rápida: sempre no topo da coluna, preservando a ordem manual existente. */
   async createTask(
     user: AuthUser,
     pageId: string,
@@ -193,23 +193,27 @@ export class TaskBoardService {
       );
     }
 
-    const { _max } = await this.prisma.task.aggregate({
-      where: { columnId: coluna.id, deletedAt: null },
-      _max: { position: true },
-    });
+    const tarefa = await this.prisma.$transaction(async (tx) => {
+      // Desloca os cards existentes em +1 para manter intacta a ordem relativa
+      // que o usuário já organizou na coluna e coloca o novo card no topo (0).
+      await tx.task.updateMany({
+        where: { columnId: coluna.id, deletedAt: null },
+        data: { position: { increment: 1 } },
+      });
 
-    const tarefa = await this.prisma.task.create({
-      data: {
-        tenantId: user.tenantId,
-        pageId,
-        columnId: coluna.id,
-        title: dto.title,
-        position: (_max.position ?? -1) + 1,
-        priority: 'NORMAL',
-        createdById: user.userId,
-        completedAt: coluna.isDone ? new Date() : null,
-      },
-      select: CARD_SELECT,
+      return tx.task.create({
+        data: {
+          tenantId: user.tenantId,
+          pageId,
+          columnId: coluna.id,
+          title: dto.title,
+          position: 0,
+          priority: 'NORMAL',
+          createdById: user.userId,
+          completedAt: coluna.isDone ? new Date() : null,
+        },
+        select: CARD_SELECT,
+      });
     });
 
     return toCard(tarefa, {
