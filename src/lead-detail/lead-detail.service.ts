@@ -22,12 +22,16 @@ import {
   TIMELINE_NOTE_DEFAULT_TITLES,
   UUID_PATTERN,
 } from './lead-detail.constants.js';
+import { buildUserAvatarUrl } from '../common/avatar.js';
 import {
   leadDetailInclude,
   toLeadDetailResponse,
   toTimelineNoteResponse,
+  type LeadDetailAgendaEvent,
+  type LeadDetailLinkedTask,
   type LeadDetailResponse,
   type LeadDetailRow,
+  type LeadDetailStageProgress,
   type TimelineNoteResponse,
 } from './lead-detail.mapper.js';
 
@@ -50,7 +54,7 @@ export class LeadDetailService {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  /** `GET /leads/:id` — as 3 abas da gaveta num objeto. */
+  /** `GET /leads/:id` — a ficha completa, progresso do vendedor, agenda e tarefas vinculadas. */
   async getDetail(
     tenantLeadId: string,
     user: AuthUser,
@@ -58,7 +62,173 @@ export class LeadDetailService {
     const row = await this.findDetail(tenantLeadId, user.tenantId);
     this.assertCanRead(user, row);
 
-    return toLeadDetailResponse(row);
+    const base = toLeadDetailResponse(row);
+    const [stagesProgress, agendaEvents, linkedTasks] = await Promise.all([
+      this.loadStagesProgress(user.tenantId, row),
+      this.loadLinkedAgendaEvents(user, tenantLeadId),
+      this.loadLinkedTasks(user.tenantId, tenantLeadId),
+    ]);
+
+    return {
+      ...base,
+      stages_progress: stagesProgress,
+      agenda_events: agendaEvents,
+      linked_tasks: linkedTasks,
+    };
+  }
+
+  /** Etapas ordenadas do funil do vendedor (ou canônicas) marcando etapa atual e concluídas. */
+  private async loadStagesProgress(
+    tenantId: string,
+    row: LeadDetailRow,
+  ): Promise<LeadDetailStageProgress[]> {
+    if (!this.prisma.stage?.findMany) return [];
+
+    let etapas = row.assignedUserId
+      ? await this.prisma.stage.findMany({
+          where: { tenantId, ownerId: row.assignedUserId },
+          orderBy: { position: 'asc' },
+          select: {
+            id: true,
+            name: true,
+            code: true,
+            position: true,
+            colorHex: true,
+            isLostStage: true,
+            canonicalCode: true,
+          },
+        })
+      : [];
+
+    if (etapas.length === 0) {
+      etapas = await this.prisma.stage.findMany({
+        where: { tenantId, ownerId: null },
+        orderBy: { position: 'asc' },
+        select: {
+          id: true,
+          name: true,
+          code: true,
+          position: true,
+          colorHex: true,
+          isLostStage: true,
+          canonicalCode: true,
+        },
+      });
+    }
+
+    const currentIndex = etapas.findIndex(
+      (etapa) =>
+        etapa.id === row.stage.id ||
+        (row.stage.canonicalCode &&
+          (etapa.code === row.stage.canonicalCode ||
+            etapa.canonicalCode === row.stage.canonicalCode)),
+    );
+
+    return etapas.map((etapa, index) => ({
+      id: etapa.id,
+      name: etapa.name,
+      code: etapa.code,
+      position: etapa.position,
+      color_hex: etapa.colorHex,
+      is_lost_stage: etapa.isLostStage,
+      is_current: index === currentIndex,
+      is_completed:
+        currentIndex >= 0 && index < currentIndex && !row.stage.isLostStage,
+    }));
+  }
+
+  /** Agendamentos vinculados ao lead (agenda geral + pessoais do próprio usuário). */
+  private async loadLinkedAgendaEvents(
+    user: AuthUser,
+    tenantLeadId: string,
+  ): Promise<LeadDetailAgendaEvent[]> {
+    if (!this.prisma.agendaEvent?.findMany) return [];
+
+    const eventos = await this.prisma.agendaEvent.findMany({
+      where: {
+        tenantId: user.tenantId,
+        tenantLeadId,
+        deletedAt: null,
+        OR: [{ scope: 'GENERAL' }, { ownerUserId: user.userId }],
+      },
+      orderBy: { startsAt: 'desc' },
+      take: 20,
+      select: {
+        id: true,
+        title: true,
+        startsAt: true,
+        endsAt: true,
+        completedAt: true,
+        kind: true,
+        owner: { select: { id: true, name: true, avatarUpdatedAt: true } },
+      },
+    });
+
+    return eventos.map((evento) => ({
+      id: evento.id,
+      title: evento.title,
+      starts_at: evento.startsAt,
+      ends_at: evento.endsAt,
+      completed_at: evento.completedAt,
+      kind: evento.kind,
+      owner: {
+        id: evento.owner.id,
+        name: evento.owner.name,
+        avatar_url: buildUserAvatarUrl(
+          evento.owner.id,
+          evento.owner.avatarUpdatedAt,
+        ),
+      },
+    }));
+  }
+
+  /** Tarefas do módulo Tarefas vinculadas ao lead. */
+  private async loadLinkedTasks(
+    tenantId: string,
+    tenantLeadId: string,
+  ): Promise<LeadDetailLinkedTask[]> {
+    if (!this.prisma.task?.findMany) return [];
+
+    const tarefas = await this.prisma.task.findMany({
+      where: {
+        tenantId,
+        tenantLeadId,
+        deletedAt: null,
+        page: { deletedAt: null },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 20,
+      select: {
+        id: true,
+        pageId: true,
+        title: true,
+        completedAt: true,
+        dueAt: true,
+        priority: true,
+        column: { select: { name: true } },
+        assignee: { select: { id: true, name: true, avatarUpdatedAt: true } },
+      },
+    });
+
+    return tarefas.map((tarefa) => ({
+      id: tarefa.id,
+      page_id: tarefa.pageId,
+      title: tarefa.title,
+      column_name: tarefa.column.name,
+      completed_at: tarefa.completedAt,
+      due_at: tarefa.dueAt,
+      priority: tarefa.priority,
+      assignee: tarefa.assignee
+        ? {
+            id: tarefa.assignee.id,
+            name: tarefa.assignee.name,
+            avatar_url: buildUserAvatarUrl(
+              tarefa.assignee.id,
+              tarefa.assignee.avatarUpdatedAt,
+            ),
+          }
+        : null,
+    }));
   }
 
   /**

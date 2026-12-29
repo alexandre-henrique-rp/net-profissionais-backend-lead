@@ -276,22 +276,28 @@ describe('LeadDetailService', () => {
 
       expect(Object.keys(detalhe).sort()).toEqual(
         [
+          'agenda_events',
           'assigned_user',
+          'claimed_at',
           'close_probability',
           'contacts',
+          'created_at',
           'expected_close_date',
           'fiscal',
           'id',
           'last_contact_at',
           'lead',
+          'linked_tasks',
           'loss_reason_code',
           'loss_reason_notes',
           'proposal_scope',
           'special_dates',
           'stage',
+          'stages_progress',
           'status',
           'ticket_value',
           'timeline',
+          'updated_at',
           'version',
         ].sort(),
       );
@@ -1259,6 +1265,113 @@ describe('LeadDetailService', () => {
       );
 
       expect(prisma.tenantLead.findFirst).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('progresso do vendedor, agenda e tarefas vinculadas', () => {
+    it('devolve stages_progress, agenda_events e linked_tasks na ficha do lead', async () => {
+      prisma.tenantLead.findFirst.mockResolvedValue(linhaDoLead());
+
+      const prismaComExtras = prisma as unknown as {
+        stage: { findMany: ReturnType<typeof vi.fn> };
+        agendaEvent: { findMany: ReturnType<typeof vi.fn> };
+        task: { findMany: ReturnType<typeof vi.fn> };
+      };
+      prismaComExtras.stage = {
+        findMany: vi.fn().mockResolvedValueOnce([
+          {
+            id: 'st-1',
+            name: 'Novo',
+            code: '1_novo',
+            position: 1,
+            colorHex: '#64748b',
+            isLostStage: false,
+            canonicalCode: '1_novo',
+          },
+          {
+            id: STAGE_ID,
+            name: 'Em negociação',
+            code: 'NEGOCIACAO',
+            position: 2,
+            colorHex: '#2563EB',
+            isLostStage: false,
+            canonicalCode: 'NEGOCIACAO',
+          },
+          {
+            id: 'st-3',
+            name: 'Ganho',
+            code: '6_fechado_ganho',
+            position: 3,
+            colorHex: '#10b981',
+            isLostStage: false,
+            canonicalCode: '6_fechado_ganho',
+          },
+        ]),
+      };
+      prismaComExtras.agendaEvent = {
+        findMany: vi.fn().mockResolvedValueOnce([
+          {
+            id: 'evt-1',
+            title: 'Reunião de fechamento',
+            startsAt: new Date('2026-12-30T14:00:00.000Z'),
+            endsAt: new Date('2026-12-30T15:00:00.000Z'),
+            completedAt: null,
+            kind: 'EVENTO',
+            owner: { id: USER_ID, name: 'Ana Vendedora', avatarUpdatedAt: null },
+          },
+        ]),
+      };
+      prismaComExtras.task = {
+        findMany: vi.fn().mockResolvedValueOnce([
+          {
+            id: 'task-1',
+            pageId: 'page-1',
+            title: 'Enviar contrato',
+            completedAt: null,
+            dueAt: new Date('2026-12-31T12:00:00.000Z'),
+            priority: 'ALTA',
+            column: { name: 'Em andamento' },
+            assignee: {
+              id: USER_ID,
+              name: 'Ana Vendedora',
+              avatarUpdatedAt: null,
+            },
+          },
+        ]),
+      };
+
+      const detalhe = await service.getDetail(TENANT_LEAD_ID, administrador);
+
+      expect(detalhe.stages_progress).toHaveLength(3);
+      expect(detalhe.stages_progress?.[0]).toMatchObject({
+        id: 'st-1',
+        is_completed: true,
+        is_current: false,
+      });
+      expect(detalhe.stages_progress?.[1]).toMatchObject({
+        id: STAGE_ID,
+        is_completed: false,
+        is_current: true,
+      });
+      expect(detalhe.stages_progress?.[2]).toMatchObject({
+        id: 'st-3',
+        is_completed: false,
+        is_current: false,
+      });
+
+      expect(detalhe.agenda_events).toHaveLength(1);
+      expect(detalhe.agenda_events?.[0]).toMatchObject({
+        id: 'evt-1',
+        title: 'Reunião de fechamento',
+        kind: 'EVENTO',
+      });
+
+      expect(detalhe.linked_tasks).toHaveLength(1);
+      expect(detalhe.linked_tasks?.[0]).toMatchObject({
+        id: 'task-1',
+        title: 'Enviar contrato',
+        column_name: 'Em andamento',
+      });
     });
   });
 });

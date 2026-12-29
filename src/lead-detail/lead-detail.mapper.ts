@@ -141,6 +141,38 @@ export interface LeadDetailFiscal {
 }
 
 /** Resposta completa da gaveta — as 3 abas num só objeto. */
+export interface LeadDetailStageProgress {
+  id: string;
+  name: string;
+  code: string;
+  position: number;
+  color_hex: string;
+  is_lost_stage: boolean;
+  is_current: boolean;
+  is_completed: boolean;
+}
+
+export interface LeadDetailAgendaEvent {
+  id: string;
+  title: string;
+  starts_at: Date;
+  ends_at: Date;
+  completed_at: Date | null;
+  kind: string;
+  owner: { id: string; name: string; avatar_url: string | null };
+}
+
+export interface LeadDetailLinkedTask {
+  id: string;
+  page_id: string;
+  title: string;
+  column_name: string;
+  completed_at: Date | null;
+  due_at: Date | null;
+  priority: string;
+  assignee: { id: string; name: string; avatar_url: string | null } | null;
+}
+
 export interface LeadDetailResponse {
   id: string;
   version: number;
@@ -152,6 +184,9 @@ export interface LeadDetailResponse {
   loss_reason_code: string | null;
   loss_reason_notes: string | null;
   last_contact_at: Date | null;
+  claimed_at?: Date | null;
+  created_at?: Date;
+  updated_at?: Date;
   stage: LeadDetailStage;
   assigned_user: LeadDetailAssignedUser | null;
   lead: LeadDetailCompany;
@@ -159,6 +194,9 @@ export interface LeadDetailResponse {
   contacts: LeadDetailContact[];
   special_dates: LeadDetailSpecialDate[];
   fiscal: LeadDetailFiscal;
+  stages_progress?: LeadDetailStageProgress[];
+  agenda_events?: LeadDetailAgendaEvent[];
+  linked_tasks?: LeadDetailLinkedTask[];
 }
 
 /**
@@ -268,6 +306,9 @@ export function toLeadDetailResponse(row: LeadDetailRow): LeadDetailResponse {
     loss_reason_code: row.lossReasonCode,
     loss_reason_notes: row.lossReasonNotes,
     last_contact_at: row.lastContactAt,
+    claimed_at: row.claimedAt ?? null,
+    created_at: row.createdAt,
+    updated_at: row.updatedAt,
     stage: {
       id: row.stage.id,
       name: row.stage.name,

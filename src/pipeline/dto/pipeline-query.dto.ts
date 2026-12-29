@@ -110,4 +110,14 @@ export class PipelineQueryDto {
   @IsOptional()
   @IsIn(PIPELINE_ORDER_BY)
   order_by?: PipelineOrderBy;
+
+  @ApiPropertyOptional({
+    description:
+      'Quando `true` e o Administrador filtra por um vendedor específico (`assigned_user_id` UUID), devolve as colunas pessoais daquele vendedor.',
+    example: true,
+  })
+  @IsOptional()
+  @Transform(({ value }) => toBoolean(value))
+  @IsBoolean()
+  seller_board?: boolean;
 }

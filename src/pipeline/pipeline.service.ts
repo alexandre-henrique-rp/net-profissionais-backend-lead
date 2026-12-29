@@ -61,7 +61,13 @@ function pipelineInclude(tenantId: string) {
     },
     assignedUser: { select: { id: true, name: true } },
     stage: {
-      select: { id: true, code: true, ownerId: true, canonicalCode: true },
+      select: {
+        id: true,
+        name: true,
+        code: true,
+        ownerId: true,
+        canonicalCode: true,
+      },
     },
   };
 }
@@ -121,6 +127,8 @@ export interface PipelineCard {
   loss_reason_code: string | null;
   loss_reason_notes: string | null;
   last_contact_at: Date | null;
+  claimed_at?: Date | null;
+  personal_stage_name?: string | null;
   version: number;
   has_alert: boolean;
 }
@@ -205,6 +213,8 @@ function toPipelineCard(row: PipelineRow, now: number): PipelineCard {
     loss_reason_code: row.lossReasonCode,
     loss_reason_notes: row.lossReasonNotes,
     last_contact_at: row.lastContactAt,
+    claimed_at: row.claimedAt ?? null,
+    personal_stage_name: row.stage?.ownerId ? row.stage.name : null,
     version: row.version,
     has_alert: isStagnant(row.lastContactAt, now),
   };
@@ -293,12 +303,29 @@ export class PipelineService {
 
     // As colunas dependem de quem está olhando (ADR-005/006):
     // - o **vendedor** vê o próprio board (colunas pessoais);
-    // - o **Administrador** vê as colunas canônicas do padrão, com os cards de
-    //   todos agrupados pela etapa a que estão ancorados.
+    // - o **Administrador** filtrando por um vendedor com `seller_board=true`
+    //   vê o board pessoal daquele vendedor para acompanhar o progresso exato;
+    // - caso contrário, vê as colunas canônicas do padrão.
+    const adminVendoBoardVendedor =
+      user.operationalRole === 'ADMIN' &&
+      query.seller_board === true &&
+      typeof query.assigned_user_id === 'string' &&
+      UUID_PATTERN.test(query.assigned_user_id);
+
     const boardDoVendedor =
       user.operationalRole === 'VENDEDOR'
         ? await this.stages.ensurePersonalBoard(user)
         : [];
+
+    const boardPessoalDoAlvo = adminVendoBoardVendedor
+      ? await this.prisma.stage.findMany({
+          where: {
+            tenantId: user.tenantId,
+            ownerId: query.assigned_user_id,
+          },
+          orderBy: { position: 'asc' },
+        })
+      : [];
 
     const [stages, rows] = await Promise.all([
       this.prisma.stage.findMany({
@@ -331,6 +358,15 @@ export class PipelineService {
       }
 
       const stage = row.stage;
+
+      // Quando o Admin pediu o board pessoal do vendedor e ele existe, agrupa
+      // diretamente nas colunas pessoais dele.
+      if (boardPessoalDoAlvo.length > 0 && stage?.ownerId) {
+        const cards = cardsByStage.get(row.stageId) ?? [];
+        cards.push(card);
+        cardsByStage.set(row.stageId, cards);
+        continue;
+      }
 
       // Coluna pessoal ancorada: o card entra na etapa canônica equivalente.
       // Coluna pessoal sem âncora: fica no grupo "Outras coletas".
@@ -381,7 +417,9 @@ export class PipelineService {
             colorHex: stage.color_hex,
             isLostStage: stage.is_lost_stage,
           }))
-        : stages;
+        : boardPessoalDoAlvo.length > 0
+          ? boardPessoalDoAlvo
+          : stages;
 
     const columns: PipelineStageColumn[] = colunas.map((stage) => {
       const cards = cardsByStage.get(stage.id) ?? [];
