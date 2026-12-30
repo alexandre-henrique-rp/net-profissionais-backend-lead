@@ -83,6 +83,8 @@ export class CnpjApiClient {
     string,
     { data: CnpjApiCityItem[]; expiresAt: number }
   >();
+  private cachedCnaes: { data: CnpjApiCnaeItem[]; expiresAt: number } | null =
+    null;
 
   constructor(private readonly redis: RedisService) {}
 
@@ -208,12 +210,23 @@ export class CnpjApiClient {
   } = {}): Promise<CnpjApiCnaeItem[]> {
     this.assertConfigured();
 
-    const params = new URLSearchParams();
-    if (options.prefixo?.trim()) {
-      params.set('prefixo', options.prefixo.trim());
+    const trimmedPrefix = options.prefixo?.trim();
+    const trimmedNome = options.nome?.trim();
+    if (
+      !trimmedPrefix &&
+      !trimmedNome &&
+      this.cachedCnaes &&
+      Date.now() < this.cachedCnaes.expiresAt
+    ) {
+      return this.cachedCnaes.data;
     }
-    if (options.nome?.trim()) {
-      params.set('nome', options.nome.trim());
+
+    const params = new URLSearchParams();
+    if (trimmedPrefix) {
+      params.set('prefixo', trimmedPrefix);
+    }
+    if (trimmedNome) {
+      params.set('nome', trimmedNome);
     }
     const qs = params.toString();
     const response = await this.authorizedFetch(`/v1/cnaes${qs ? `?${qs}` : ''}`, {
@@ -226,7 +239,11 @@ export class CnpjApiClient {
     }
 
     const payload = (await response.json()) as { data?: CnpjApiCnaeItem[] };
-    return payload.data ?? [];
+    const data = payload.data ?? [];
+    if (!trimmedPrefix && !trimmedNome) {
+      this.cachedCnaes = { data, expiresAt: Date.now() + CATALOG_CACHE_TTL_MS };
+    }
+    return data;
   }
 
   /** Consulta um CNPJ individual com suporte a `ETag` / `If-None-Match` (`304`). */
@@ -334,6 +351,28 @@ export class CnpjApiClient {
 
     const quota = readQuota(response.headers);
     this.updateLastQuota(quota);
+
+    // Conforme api.md, busca sem resultados retorna 404 sem_resultados sem gastar cota.
+    if (response.status === 404) {
+      return {
+        response: {
+          paginacao: {
+            limite,
+            total: 0,
+            total_limitado: false,
+            tem_proxima_pagina: false,
+            tem_pagina_anterior: false,
+            cursor_consulta_atual: null,
+            cursor_pagina_atual: null,
+            proximo_cursor: null,
+            cursor_anterior: null,
+          },
+          filtros_aplicados: Object.fromEntries(params.entries()),
+          data: [],
+        },
+        quota,
+      };
+    }
 
     if (!response.ok) {
       await this.handleErrorResponse(response, 'na busca');

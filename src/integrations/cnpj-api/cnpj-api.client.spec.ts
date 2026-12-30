@@ -390,4 +390,59 @@ describe('CnpjApiClient', () => {
     // 1 token + 1 estados + 1 cidades(all) + 1 cidades(SP) + 1 cidades(SP, nome=camp)
     expect(fetchMock).toHaveBeenCalledTimes(5);
   });
+
+  it('cacheia listCnaes() sem filtros e trata 404 sem_resultados como lista vazia', async () => {
+    const redis = makeRedis();
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      // token
+      .mockResolvedValueOnce(
+        makeJsonResponse({ access_token: 'tok-cnae', expires_in: 3600 }),
+      )
+      // /v1/cnaes (sem filtros)
+      .mockResolvedValueOnce(
+        makeJsonResponse({
+          total: 1,
+          data: [
+            {
+              codigo: '6203100',
+              descricao: 'Licenciamento de software',
+            },
+          ],
+        }),
+      )
+      // /v1/cnpj?... -> 404 sem_resultados
+      .mockResolvedValueOnce(
+        makeJsonResponse(
+          {
+            erro: 'sem_resultados',
+            mensagem: 'nenhuma empresa bate com esses filtros',
+          },
+          404,
+          { 'x-quota-limit': '1000', 'x-quota-remaining': '950' },
+        ),
+      );
+    globalThis.fetch = fetchMock;
+
+    const client = new CnpjApiClient(redis as unknown as RedisService);
+
+    expect(await client.listCnaes()).toEqual([
+      { codigo: '6203100', descricao: 'Licenciamento de software' },
+    ]);
+    expect(await client.listCnaes()).toEqual([
+      { codigo: '6203100', descricao: 'Licenciamento de software' },
+    ]);
+
+    const emptySearch = await client.searchCnpjs({
+      estado_id: 'SP',
+      porte_id: '05',
+    });
+    expect(emptySearch.response.data).toEqual([]);
+    expect(emptySearch.response.paginacao.total).toBe(0);
+    expect(emptySearch.response.paginacao.tem_proxima_pagina).toBe(false);
+    expect(emptySearch.quota.quotaRemaining).toBe(950);
+
+    // 1 token + 1 cnaes + 1 busca 404
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
 });

@@ -265,4 +265,145 @@ describe('CnpjCaptureService', () => {
       expect.objectContaining({ cursor: 'cursor-p2' }),
     );
   });
+
+  it('usa busca semântica em listCnaes({ q: "ti" }) sobre o catálogo completo', async () => {
+    const prisma = {};
+    const client = {
+      isEnabled: () => true,
+      getBaseUrl: () => 'https://cnpj.example.test',
+      getLastQuota: () => QUOTA,
+      listCnaes: vi.fn().mockResolvedValue([
+        { codigo: '6204000', descricao: 'Consultoria em tecnologia da informação' },
+        { codigo: '2071100', descricao: 'Fabricação de tintas e vernizes' },
+      ]),
+    };
+
+    const service = new CnpjCaptureService(
+      prisma as unknown as PrismaService,
+      client as unknown as CnpjApiClient,
+    );
+
+    const results = await service.listCnaes({ q: 'ti', limit: 10 });
+    expect(client.listCnaes).toHaveBeenCalledWith();
+    expect(results.map((item) => item.codigo)).toEqual(['6204000']);
+  });
+
+  it('agrega buscas com múltiplos CNAEs principais e secundário separado, deduplicando CNPJs', async () => {
+    const prisma = {
+      tenantLead: {
+        findMany: vi.fn().mockResolvedValue([]),
+      },
+    };
+    const searchCnpjs = vi
+      .fn()
+      .mockResolvedValueOnce({
+        response: {
+          paginacao: {
+            limite: 10,
+            total: 2,
+            total_limitado: false,
+            tem_proxima_pagina: false,
+            tem_pagina_anterior: false,
+            cursor_consulta_atual: null,
+            cursor_pagina_atual: 'p1',
+            proximo_cursor: null,
+            cursor_anterior: null,
+          },
+          data: ['11111111000111', '22222222000122'],
+        },
+        quota: QUOTA,
+      })
+      .mockResolvedValueOnce({
+        response: {
+          paginacao: {
+            limite: 10,
+            total: 2,
+            total_limitado: false,
+            tem_proxima_pagina: false,
+            tem_pagina_anterior: false,
+            cursor_consulta_atual: null,
+            cursor_pagina_atual: 'p2',
+            proximo_cursor: null,
+            cursor_anterior: null,
+          },
+          data: ['22222222000122', '33333333000133'],
+        },
+        quota: QUOTA,
+      });
+
+    const client = {
+      isEnabled: () => true,
+      getBaseUrl: () => 'https://cnpj.example.test',
+      getLastQuota: () => QUOTA,
+      searchCnpjs,
+      getCnpj: vi.fn(async (cnpj: string) => ({
+        record: makeRecord(cnpj, `Empresa ${cnpj.slice(-4)}`),
+        etag: '"e1"',
+        cached304: false,
+        quota: QUOTA,
+      })),
+    };
+
+    const service = new CnpjCaptureService(
+      prisma as unknown as PrismaService,
+      client as unknown as CnpjApiClient,
+    );
+
+    const result = await service.search('tenant-1', {
+      atividade_principal_id: '6201501,6203100',
+      atividade_secundaria_id: '6204000',
+      limite: 10,
+    });
+
+    expect(searchCnpjs).toHaveBeenCalledTimes(2);
+    expect(searchCnpjs).toHaveBeenNthCalledWith(
+      1,
+      {
+        atividade_principal_id: '6201501',
+        atividade_secundaria_id: '6204000',
+      },
+      { limite: 10 },
+    );
+    expect(searchCnpjs).toHaveBeenNthCalledWith(
+      2,
+      {
+        atividade_principal_id: '6203100',
+        atividade_secundaria_id: '6204000',
+      },
+      { limite: 10 },
+    );
+    expect(result.items.map((item) => item.cnpj)).toEqual([
+      '11111111000111',
+      '22222222000122',
+      '33333333000133',
+    ]);
+    expect(
+      result.warnings.some((warning) => /agregamos 2 buscas/i.test(warning)),
+    ).toBe(true);
+    expect(result.pagination.tem_proxima_pagina).toBe(false);
+    expect(result.pagination.proximo_cursor).toBeNull();
+  });
+
+  it('rejeita mais de 10 combinações de CNAEs', async () => {
+    const prisma = {};
+    const client = {
+      isEnabled: () => true,
+      getBaseUrl: () => 'https://cnpj.example.test',
+      getLastQuota: () => QUOTA,
+      searchCnpjs: vi.fn(),
+    };
+
+    const service = new CnpjCaptureService(
+      prisma as unknown as PrismaService,
+      client as unknown as CnpjApiClient,
+    );
+
+    await expect(
+      service.search('tenant-1', {
+        atividade_principal_id: '6201501,6203100,6204000,6209100',
+        atividade_secundaria_id: '6311900,6319400,6391700',
+      }),
+    ).rejects.toMatchObject({ code: 'CNPJ_TOO_MANY_CNAE_COMBINATIONS' });
+    expect(client.searchCnpjs).not.toHaveBeenCalled();
+  });
 });

@@ -24,27 +24,58 @@ const trimOrUndefined = ({ value }: { value: unknown }) => {
   return trimmed.length > 0 ? trimmed : undefined;
 };
 
+const normalizeCnaeCsv = ({ value }: { value: unknown }) => {
+  if (typeof value !== 'string') return value;
+  const unique = Array.from(
+    new Set(
+      value
+        .split(',')
+        .map((part) => part.replace(/\D/g, '').trim())
+        .filter(Boolean),
+    ),
+  );
+  return unique.length > 0 ? unique.join(',') : undefined;
+};
+
 /** Filtros oficiais suportados por `GET /v1/cnpj`. */
 export class CnpjCaptureFiltersDto {
-  @ApiPropertyOptional({ example: '6201501' })
-  @Transform(trimOrUndefined)
+  @ApiPropertyOptional({
+    example: '6201501,6203100',
+    description: 'Um ou até 20 códigos CNAE principais de 7 dígitos separados por vírgula.',
+  })
+  @Transform(normalizeCnaeCsv)
   @IsOptional()
   @IsString()
-  @MaxLength(20)
+  @MaxLength(200)
+  @Matches(/^\d{7}(,\d{7}){0,19}$/, {
+    message: 'atividade_principal_id deve conter de 1 a 20 códigos CNAE de 7 dígitos separados por vírgula.',
+  })
   atividade_principal_id?: string;
 
-  @ApiPropertyOptional({ example: '6202300' })
-  @Transform(trimOrUndefined)
+  @ApiPropertyOptional({
+    example: '6202300,6204000',
+    description: 'Um ou até 20 códigos CNAE secundários de 7 dígitos separados por vírgula.',
+  })
+  @Transform(normalizeCnaeCsv)
   @IsOptional()
   @IsString()
-  @MaxLength(20)
+  @MaxLength(200)
+  @Matches(/^\d{7}(,\d{7}){0,19}$/, {
+    message: 'atividade_secundaria_id deve conter de 1 a 20 códigos CNAE de 7 dígitos separados por vírgula.',
+  })
   atividade_secundaria_id?: string;
 
-  @ApiPropertyOptional({ example: '6201501' })
-  @Transform(trimOrUndefined)
+  @ApiPropertyOptional({
+    example: '6201501',
+    description: 'Um ou até 20 códigos CNAE (principal ou secundário) de 7 dígitos separados por vírgula.',
+  })
+  @Transform(normalizeCnaeCsv)
   @IsOptional()
   @IsString()
-  @MaxLength(20)
+  @MaxLength(200)
+  @Matches(/^\d{7}(,\d{7}){0,19}$/, {
+    message: 'atividade_id deve conter de 1 a 20 códigos CNAE de 7 dígitos separados por vírgula.',
+  })
   atividade_id?: string;
 
   @ApiPropertyOptional({ example: '2062' })
@@ -284,6 +315,16 @@ export class ListCnpjCitiesQueryDto {
 }
 
 export class ListCnpjCnaesQueryDto {
+  @ApiPropertyOptional({
+    example: 'ti',
+    description: 'Busca dinâmica por código, prefixo ou proximidade terminológica.',
+  })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  q?: string;
+
   @ApiPropertyOptional({ example: '6203' })
   @Transform(trimOrUndefined)
   @IsOptional()
@@ -299,4 +340,12 @@ export class ListCnpjCnaesQueryDto {
   @IsString()
   @MaxLength(120)
   nome?: string;
+
+  @ApiPropertyOptional({ default: 60, minimum: 1, maximum: 200 })
+  @Type(() => Number)
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  limit?: number;
 }
