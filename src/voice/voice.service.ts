@@ -249,9 +249,20 @@ export class VoiceService {
   ): Promise<VoiceCommandExecutionResult> {
     const startIso = parsed.starts_at ?? new Date().toISOString();
     const startDate = new Date(startIso);
+    if (Number.isNaN(startDate.getTime())) {
+      throw new BusinessException(
+        400,
+        'VOICE_INVALID_DATE',
+        'Data ou horário inválidos para o agendamento.',
+      );
+    }
+
+    const parsedEndDate = parsed.ends_at ? new Date(parsed.ends_at) : null;
     const endIso =
-      parsed.ends_at && new Date(parsed.ends_at) > startDate
-        ? parsed.ends_at
+      parsedEndDate &&
+      !Number.isNaN(parsedEndDate.getTime()) &&
+      parsedEndDate > startDate
+        ? parsedEndDate.toISOString()
         : new Date(
             startDate.getTime() + (parsed.duration_minutes || 30) * 60_000,
           ).toISOString();

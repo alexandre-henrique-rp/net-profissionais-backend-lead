@@ -258,4 +258,31 @@ describe('VoiceService', () => {
       expires_at: null,
     });
   });
+
+  it('permite dois agendamentos consecutivos e rejeita starts_at inválido com BusinessException(400)', async () => {
+    const { service, agenda } = makeService();
+
+    const first = await service.execute(
+      USER,
+      { transcript: 'Agendar reunião 1 amanhã às 10h' },
+      now,
+    );
+    const second = await service.execute(
+      USER,
+      { transcript: 'Agendar reunião 2 amanhã às 14h' },
+      now,
+    );
+
+    expect(first.intent).toBe('agenda');
+    expect(second.intent).toBe('agenda');
+    expect(agenda.create).toHaveBeenCalledTimes(2);
+
+    await expect(
+      service.execute(
+        USER,
+        { intent: 'agenda', title: 'Teste inválido', starts_at: 'data-ruim' },
+        now,
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+  });
 });
