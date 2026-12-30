@@ -65,8 +65,21 @@ describe('parseVoiceCommand', () => {
       now: AGORA,
     });
     expect(comoAgenda.intent).toBe('agenda');
-    expect(comoAgenda.starts_at).toBe('2026-12-29T14:00:00.000Z');
+    // 10:00 BRT + 30 min = 10:30 BRT (13:30 UTC)
+    expect(comoAgenda.starts_at).toBe('2026-12-29T13:30:00.000Z');
     expect(comoAgenda.warnings.length).toBeGreaterThan(0);
+  });
+
+  it('usa o horário mais próximo do atual quando há data explícita sem horário', () => {
+    const parsed = parseVoiceCommand('Agendar reunião amanhã', {
+      now: AGORA,
+    });
+
+    expect(parsed.intent).toBe('agenda');
+    // Amanhã (30/12) às 10:30 BRT (13:30 UTC), não 09:00
+    expect(parsed.starts_at).toBe('2026-12-30T13:30:00.000Z');
+    expect(parsed.ends_at).toBe('2026-12-30T14:00:00.000Z');
+    expect(parsed.warnings).toContain('Horário não informado — usamos 10:30.');
   });
 
   it('entende data explícita DD/MM e período da tarde', () => {

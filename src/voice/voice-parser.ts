@@ -508,25 +508,52 @@ export function parseVoiceCommand(
   let dueAt: string | null = null;
 
   if (intent === 'agenda') {
-    const chosenDate = dateTarget ?? {
+    let chosenDate = dateTarget ?? {
       year: spNow.year,
       month: spNow.month,
       day: spNow.day,
     };
-    let chosenHour = hour ?? 9;
-    let chosenMinute = hour !== null ? minute : 0;
+    let chosenHour: number;
+    let chosenMinute: number;
 
-    if (!hasExplicitDate && !hasExplicitTime) {
-      // Próxima hora cheia dentro da janela 06:00–21:00
-      chosenHour = Math.min(Math.max(spNow.hour + 1, 6), 21);
-      chosenMinute = 0;
-      warnings.push(
-        'Data e horário não identificados — sugerimos o próximo horário livre de hoje.',
-      );
-    } else if (!hasExplicitDate) {
-      warnings.push('Data não informada — usamos hoje.');
-    } else if (!hasExplicitTime) {
-      warnings.push('Horário não informado — usamos 09:00.');
+    if (!hasExplicitTime) {
+      const earliest = new Date(now.getTime() + 30 * 60_000);
+      const spEarliest = getSaoPauloParts(earliest);
+      chosenHour = spEarliest.hour;
+      chosenMinute = spEarliest.minute;
+
+      if (!hasExplicitDate) {
+        chosenDate = {
+          year: spEarliest.year,
+          month: spEarliest.month,
+          day: spEarliest.day,
+        };
+        warnings.push(
+          'Data e horário não identificados — sugerimos o próximo horário disponível.',
+        );
+      } else {
+        const isToday =
+          chosenDate.year === spNow.year &&
+          chosenDate.month === spNow.month &&
+          chosenDate.day === spNow.day;
+        if (isToday && spEarliest.day !== spNow.day) {
+          chosenDate = {
+            year: spEarliest.year,
+            month: spEarliest.month,
+            day: spEarliest.day,
+          };
+        }
+        const hh = String(chosenHour).padStart(2, '0');
+        const mm = String(chosenMinute).padStart(2, '0');
+        warnings.push(`Horário não informado — usamos ${hh}:${mm}.`);
+      }
+    } else {
+      chosenHour = hour!;
+      chosenMinute = minute;
+
+      if (!hasExplicitDate) {
+        warnings.push('Data não informada — usamos hoje.');
+      }
     }
 
     const start = makeSaoPauloDate(
