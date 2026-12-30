@@ -33,6 +33,7 @@ import {
   ImportCnpjCaptureDto,
   ListCnpjCitiesQueryDto,
   ListCnpjCnaesQueryDto,
+  ListCnpjLegalNaturesQueryDto,
   ListCnpjStatesQueryDto,
   SearchCnpjCaptureDto,
 } from './dto/cnpj-capture.dto.js';
@@ -72,6 +73,22 @@ export class CnpjCaptureController {
   @ApiOperation({ summary: 'Lista CNAEs da API de CNPJ (não consome cota)' })
   listCnaes(@Query() query: ListCnpjCnaesQueryDto) {
     return this.capture.listCnaes(query);
+  }
+
+  @Get('legal-natures')
+  @ApiOperation({
+    summary: 'Lista naturezas jurídicas da API de CNPJ (não consome cota)',
+  })
+  listLegalNatures(@Query() query: ListCnpjLegalNaturesQueryDto) {
+    return this.capture.listLegalNatures(query);
+  }
+
+  @Get('situations')
+  @ApiOperation({
+    summary: 'Lista situações cadastrais da API de CNPJ (não consome cota)',
+  })
+  listSituations() {
+    return this.capture.listSituations();
   }
 
   @Get('cnpj/:cnpj')

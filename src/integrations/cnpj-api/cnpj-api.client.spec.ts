@@ -445,4 +445,53 @@ describe('CnpjApiClient', () => {
     // 1 token + 1 cnaes + 1 busca 404
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
+
+  it('cacheia listLegalNatures() e listSituations() em memória', async () => {
+    const redis = makeRedis();
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      // token
+      .mockResolvedValueOnce(
+        makeJsonResponse({ access_token: 'tok-ref', expires_in: 3600 }),
+      )
+      // /v1/naturezas-juridicas
+      .mockResolvedValueOnce(
+        makeJsonResponse({
+          total: 1,
+          data: [{ id: '2062', descricao: 'Sociedade Empresaria Limitada' }],
+        }),
+      )
+      // /v1/situacoes-cadastrais
+      .mockResolvedValueOnce(
+        makeJsonResponse({
+          total: 2,
+          data: [
+            { id: '01', descricao: 'Nula' },
+            { id: '02', descricao: 'Ativa' },
+          ],
+        }),
+      );
+    globalThis.fetch = fetchMock;
+
+    const client = new CnpjApiClient(redis as unknown as RedisService);
+
+    expect(await client.listLegalNatures()).toEqual([
+      { id: '2062', descricao: 'Sociedade Empresaria Limitada' },
+    ]);
+    expect(await client.listLegalNatures()).toEqual([
+      { id: '2062', descricao: 'Sociedade Empresaria Limitada' },
+    ]);
+
+    expect(await client.listSituations()).toEqual([
+      { id: '01', descricao: 'Nula' },
+      { id: '02', descricao: 'Ativa' },
+    ]);
+    expect(await client.listSituations()).toEqual([
+      { id: '01', descricao: 'Nula' },
+      { id: '02', descricao: 'Ativa' },
+    ]);
+
+    // 1 token + 1 naturezas + 1 situações
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
 });

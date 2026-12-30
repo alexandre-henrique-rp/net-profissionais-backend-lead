@@ -10,10 +10,12 @@ import {
   type CnpjApiFilterKey,
   type CnpjApiFilters,
   type CnpjApiHealthResponse,
+  type CnpjApiLegalNatureItem,
   type CnpjApiLookupResult,
   type CnpjApiQuotaInfo,
   type CnpjApiRecord,
   type CnpjApiSearchResponse,
+  type CnpjApiSituationItem,
   type CnpjApiStateItem,
   type CnpjApiTokenResponse,
 } from './cnpj-api.types.js';
@@ -85,6 +87,14 @@ export class CnpjApiClient {
   >();
   private cachedCnaes: { data: CnpjApiCnaeItem[]; expiresAt: number } | null =
     null;
+  private cachedLegalNatures: {
+    data: CnpjApiLegalNatureItem[];
+    expiresAt: number;
+  } | null = null;
+  private cachedSituations: {
+    data: CnpjApiSituationItem[];
+    expiresAt: number;
+  } | null = null;
 
   constructor(private readonly redis: RedisService) {}
 
@@ -243,6 +253,78 @@ export class CnpjApiClient {
     if (!trimmedPrefix && !trimmedNome) {
       this.cachedCnaes = { data, expiresAt: Date.now() + CATALOG_CACHE_TTL_MS };
     }
+    return data;
+  }
+
+  /** Catálogo de naturezas jurídicas (`GET /v1/naturezas-juridicas`) — não consome cota mensal. */
+  async listLegalNatures(nome?: string): Promise<CnpjApiLegalNatureItem[]> {
+    this.assertConfigured();
+
+    const trimmedNome = nome?.trim();
+    if (
+      !trimmedNome &&
+      this.cachedLegalNatures &&
+      Date.now() < this.cachedLegalNatures.expiresAt
+    ) {
+      return this.cachedLegalNatures.data;
+    }
+
+    const params = new URLSearchParams();
+    if (trimmedNome) {
+      params.set('nome', trimmedNome);
+    }
+    const qs = params.toString();
+    const response = await this.authorizedFetch(
+      `/v1/naturezas-juridicas${qs ? `?${qs}` : ''}`,
+      { timeoutMs: SINGLE_TIMEOUT_MS },
+    );
+    this.updateLastQuota(readQuota(response.headers));
+
+    if (!response.ok) {
+      await this.handleErrorResponse(response, 'naturezas jurídicas');
+    }
+
+    const payload = (await response.json()) as {
+      data?: CnpjApiLegalNatureItem[];
+    };
+    const data = payload.data ?? [];
+    if (!trimmedNome) {
+      this.cachedLegalNatures = {
+        data,
+        expiresAt: Date.now() + CATALOG_CACHE_TTL_MS,
+      };
+    }
+    return data;
+  }
+
+  /** Catálogo de situações cadastrais (`GET /v1/situacoes-cadastrais`) — não consome cota mensal. */
+  async listSituations(): Promise<CnpjApiSituationItem[]> {
+    this.assertConfigured();
+
+    if (
+      this.cachedSituations &&
+      Date.now() < this.cachedSituations.expiresAt
+    ) {
+      return this.cachedSituations.data;
+    }
+
+    const response = await this.authorizedFetch('/v1/situacoes-cadastrais', {
+      timeoutMs: SINGLE_TIMEOUT_MS,
+    });
+    this.updateLastQuota(readQuota(response.headers));
+
+    if (!response.ok) {
+      await this.handleErrorResponse(response, 'situações cadastrais');
+    }
+
+    const payload = (await response.json()) as {
+      data?: CnpjApiSituationItem[];
+    };
+    const data = payload.data ?? [];
+    this.cachedSituations = {
+      data,
+      expiresAt: Date.now() + CATALOG_CACHE_TTL_MS,
+    };
     return data;
   }
 

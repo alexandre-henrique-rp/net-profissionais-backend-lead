@@ -213,6 +213,16 @@ export interface CnpjApiCnaeItem {
   classe?: string;
 }
 
+export interface CnpjApiLegalNatureItem {
+  id: string;
+  descricao: string;
+}
+
+export interface CnpjApiSituationItem {
+  id: string;
+  descricao: string;
+}
+
 export interface CnpjCaptureStatusResponse {
   enabled: boolean;
   baseUrl: string;

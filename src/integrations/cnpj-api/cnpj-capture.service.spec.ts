@@ -406,4 +406,120 @@ describe('CnpjCaptureService', () => {
     ).rejects.toMatchObject({ code: 'CNPJ_TOO_MANY_CNAE_COMBINATIONS' });
     expect(client.searchCnpjs).not.toHaveBeenCalled();
   });
+
+  it('filtra naturezas jurídicas por código ou descrição sem acento', async () => {
+    const prisma = {};
+    const client = {
+      isEnabled: () => true,
+      getBaseUrl: () => 'https://cnpj.example.test',
+      getLastQuota: () => QUOTA,
+      listLegalNatures: vi.fn().mockResolvedValue([
+        { id: '2062', descricao: 'Sociedade Empresária Limitada' },
+        { id: '2135', descricao: 'Empresário (Individual)' },
+      ]),
+    };
+
+    const service = new CnpjCaptureService(
+      prisma as unknown as PrismaService,
+      client as unknown as CnpjApiClient,
+    );
+
+    expect(await service.listLegalNatures({ q: 'limitada' })).toEqual([
+      { id: '2062', descricao: 'Sociedade Empresária Limitada' },
+    ]);
+    expect(await service.listLegalNatures({ q: '2135' })).toEqual([
+      { id: '2135', descricao: 'Empresário (Individual)' },
+    ]);
+  });
+
+  it('expande termo em razao_social e nome_fantasia deduplicando CNPJs e rejeita termo < 3 letras', async () => {
+    const prisma = {
+      tenantLead: {
+        findMany: vi.fn().mockResolvedValue([]),
+      },
+    };
+    const searchCnpjs = vi
+      .fn()
+      .mockResolvedValueOnce({
+        response: {
+          paginacao: {
+            limite: 10,
+            total: 1,
+            total_limitado: false,
+            tem_proxima_pagina: false,
+            tem_pagina_anterior: false,
+            cursor_consulta_atual: null,
+            cursor_pagina_atual: 'p1',
+            proximo_cursor: null,
+            cursor_anterior: null,
+          },
+          data: ['11111111000111'],
+        },
+        quota: QUOTA,
+      })
+      .mockResolvedValueOnce({
+        response: {
+          paginacao: {
+            limite: 10,
+            total: 2,
+            total_limitado: false,
+            tem_proxima_pagina: false,
+            tem_pagina_anterior: false,
+            cursor_consulta_atual: null,
+            cursor_pagina_atual: 'p2',
+            proximo_cursor: null,
+            cursor_anterior: null,
+          },
+          data: ['11111111000111', '22222222000122'],
+        },
+        quota: QUOTA,
+      });
+
+    const client = {
+      isEnabled: () => true,
+      getBaseUrl: () => 'https://cnpj.example.test',
+      getLastQuota: () => QUOTA,
+      searchCnpjs,
+      getCnpj: vi.fn(async (cnpj: string) => ({
+        record: makeRecord(cnpj, `Empresa ${cnpj.slice(-4)}`),
+        etag: '"e1"',
+        cached304: false,
+        quota: QUOTA,
+      })),
+    };
+
+    const service = new CnpjCaptureService(
+      prisma as unknown as PrismaService,
+      client as unknown as CnpjApiClient,
+    );
+
+    await expect(
+      service.search('tenant-1', { termo: 'ab' }),
+    ).rejects.toMatchObject({ code: 'CNPJ_TERM_TOO_SHORT' });
+
+    const result = await service.search('tenant-1', {
+      termo: 'SOLAR',
+      limite: 10,
+    });
+
+    expect(searchCnpjs).toHaveBeenCalledTimes(2);
+    expect(searchCnpjs).toHaveBeenNthCalledWith(
+      1,
+      { razao_social: 'SOLAR' },
+      { limite: 10 },
+    );
+    expect(searchCnpjs).toHaveBeenNthCalledWith(
+      2,
+      { nome_fantasia: 'SOLAR' },
+      { limite: 10 },
+    );
+    expect(result.items.map((item) => item.cnpj)).toEqual([
+      '11111111000111',
+      '22222222000122',
+    ]);
+    expect(result.filtersApplied.termo).toBe('SOLAR');
+    expect(
+      result.warnings.some((warning) => /agregamos 2 buscas/i.test(warning)),
+    ).toBe(true);
+  });
 });

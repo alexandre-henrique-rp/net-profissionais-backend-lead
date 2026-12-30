@@ -37,8 +37,19 @@ const normalizeCnaeCsv = ({ value }: { value: unknown }) => {
   return unique.length > 0 ? unique.join(',') : undefined;
 };
 
-/** Filtros oficiais suportados por `GET /v1/cnpj`. */
+/** Filtros oficiais suportados por `GET /v1/cnpj` + `termo` (expandido pelo backend). */
 export class CnpjCaptureFiltersDto {
+  @ApiPropertyOptional({
+    example: 'SOLAR,ENERGIA',
+    description:
+      'Um ou mais termos (mín. 3 letras) separados por vírgula para buscar em Razão Social OU Nome Fantasia.',
+  })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  termo?: string;
+
   @ApiPropertyOptional({
     example: '6201501,6203100',
     description: 'Um ou até 20 códigos CNAE principais de 7 dígitos separados por vírgula.',
@@ -348,4 +359,23 @@ export class ListCnpjCnaesQueryDto {
   @Min(1)
   @Max(200)
   limit?: number;
+}
+
+export class ListCnpjLegalNaturesQueryDto {
+  @ApiPropertyOptional({
+    example: 'limitada',
+    description: 'Filtra por código ou parte da descrição (sem acentos).',
+  })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  q?: string;
+
+  @ApiPropertyOptional({ example: 'limitada' })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  nome?: string;
 }
