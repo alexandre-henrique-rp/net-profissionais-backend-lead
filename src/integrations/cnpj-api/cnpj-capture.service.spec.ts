@@ -217,8 +217,8 @@ describe('CnpjCaptureService', () => {
         response: {
           paginacao: {
             limite: 25,
-            total: 2,
-            total_limitado: false,
+            total: null,
+            total_limitado: null,
             tem_proxima_pagina: false,
             tem_pagina_anterior: true,
             cursor_consulta_atual: 'cursor-p2',

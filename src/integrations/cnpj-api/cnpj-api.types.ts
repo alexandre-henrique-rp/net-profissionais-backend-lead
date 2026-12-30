@@ -111,8 +111,8 @@ export interface CnpjApiRecord {
 
 export interface CnpjApiPagination {
   limite: number;
-  total: number;
-  total_limitado: boolean;
+  total: number | null;
+  total_limitado: boolean | null;
   tem_proxima_pagina: boolean;
   tem_pagina_anterior: boolean;
   cursor_consulta_atual: string | null;
