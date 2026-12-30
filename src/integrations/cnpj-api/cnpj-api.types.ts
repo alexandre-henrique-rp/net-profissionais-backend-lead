@@ -155,6 +155,7 @@ export interface CnpjCaptureCandidate {
   tradeName: string | null;
   situacaoCadastral: string | null;
   openingDate: string | null;
+  establishmentType: 'MATRIZ' | 'FILIAL' | null;
   primaryCnae: string | null;
   cnaeDescription: string | null;
   capitalSocial: number | null;

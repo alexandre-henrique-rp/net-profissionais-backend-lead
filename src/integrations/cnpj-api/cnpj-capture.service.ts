@@ -38,6 +38,10 @@ import {
   type CnpjCaptureSearchResult,
   type CnpjCaptureStatusResponse,
 } from './cnpj-api.types.js';
+import {
+  extractPostFilterCriteria,
+  matchesPostFilter,
+} from './cnpj-post-filter.js';
 import type {
   CnpjCaptureFiltersDto,
   ImportBatchCnpjCaptureDto,
@@ -78,12 +82,19 @@ function splitCsvValues(value?: string): string[] {
 function expandSearchFilters(
   filters: CnpjApiFilters,
   rawTermo?: string,
-): { expanded: CnpjApiFilters[]; usedTermo: boolean; usedMultiCnae: boolean } {
+): {
+  expanded: CnpjApiFilters[];
+  usedTermo: boolean;
+  usedMultiCnae: boolean;
+  usedMultiCep: boolean;
+} {
   const primaries = splitCsvValues(filters.atividade_principal_id);
   const secondaries = splitCsvValues(filters.atividade_secundaria_id);
   const anyActivities = splitCsvValues(filters.atividade_id);
+  const ceps = splitCsvValues(filters.cep);
   const usedMultiCnae =
     primaries.length > 1 || secondaries.length > 1 || anyActivities.length > 1;
+  const usedMultiCep = ceps.length > 1;
 
   const canExpandTermo =
     Boolean(rawTermo?.trim()) &&
@@ -106,19 +117,25 @@ function expandSearchFilters(
   const pList = primaries.length > 0 ? primaries : [undefined];
   const sList = secondaries.length > 0 ? secondaries : [undefined];
   const aList = anyActivities.length > 0 ? anyActivities : [undefined];
+  const cepList = ceps.length > 0 ? ceps : [undefined];
   const termFactor = terms.length > 0 ? terms.length * 2 : 1;
   const totalCombinations =
-    pList.length * sList.length * aList.length * termFactor;
+    pList.length * sList.length * aList.length * cepList.length * termFactor;
 
-  if (!usedMultiCnae && terms.length === 0) {
-    return { expanded: [filters], usedTermo: false, usedMultiCnae: false };
+  if (!usedMultiCnae && !usedMultiCep && terms.length === 0) {
+    return {
+      expanded: [filters],
+      usedTermo: false,
+      usedMultiCnae: false,
+      usedMultiCep: false,
+    };
   }
 
   if (totalCombinations > MAX_MULTI_CNAE_COMBINATIONS) {
     throw new BusinessException(
       422,
       'CNPJ_TOO_MANY_CNAE_COMBINATIONS',
-      `Selecione no máximo ${MAX_MULTI_CNAE_COMBINATIONS} combinações de CNAEs/termos por busca (a API atual consulta um filtro por vez).`,
+      `Selecione no máximo ${MAX_MULTI_CNAE_COMBINATIONS} combinações de CNAEs/CEPs/termos por busca (a API atual consulta um filtro por vez).`,
     );
   }
 
@@ -126,20 +143,29 @@ function expandSearchFilters(
   for (const p of pList) {
     for (const s of sList) {
       for (const a of aList) {
-        const next: CnpjApiFilters = { ...filters };
-        if (p) next.atividade_principal_id = p;
-        else delete next.atividade_principal_id;
-        if (s) next.atividade_secundaria_id = s;
-        else delete next.atividade_secundaria_id;
-        if (a) next.atividade_id = a;
-        else delete next.atividade_id;
-        baseCombinations.push(next);
+        for (const cep of cepList) {
+          const next: CnpjApiFilters = { ...filters };
+          if (p) next.atividade_principal_id = p;
+          else delete next.atividade_principal_id;
+          if (s) next.atividade_secundaria_id = s;
+          else delete next.atividade_secundaria_id;
+          if (a) next.atividade_id = a;
+          else delete next.atividade_id;
+          if (cep) next.cep = cep;
+          else delete next.cep;
+          baseCombinations.push(next);
+        }
       }
     }
   }
 
   if (terms.length === 0) {
-    return { expanded: baseCombinations, usedTermo: false, usedMultiCnae };
+    return {
+      expanded: baseCombinations,
+      usedTermo: false,
+      usedMultiCnae,
+      usedMultiCep,
+    };
   }
 
   const expanded: CnpjApiFilters[] = [];
@@ -150,7 +176,7 @@ function expandSearchFilters(
     }
   }
 
-  return { expanded, usedTermo: true, usedMultiCnae };
+  return { expanded, usedTermo: true, usedMultiCnae, usedMultiCep };
 }
 
 function extractFilters(dto: CnpjCaptureFiltersDto): CnpjApiFilters {
@@ -306,7 +332,22 @@ export class CnpjCaptureService {
     dto: SearchCnpjCaptureDto,
   ): Promise<CnpjCaptureSearchResult> {
     const filters = extractFilters(dto);
+    const { criteria: postCriteria, activeLabels: postFilterLabels } =
+      extractPostFilterCriteria(dto);
+    const hasPostFilters = postFilterLabels.length > 0;
     const warnings: string[] = [];
+
+    if (
+      hasPostFilters &&
+      Object.keys(filters).length === 0 &&
+      !dto.termo?.trim()
+    ) {
+      throw new BusinessException(
+        422,
+        'CNPJ_FILTER_REQUIRED',
+        'Para usar filtros adicionais (bairro, DDD, capital social, MEI/Simples ou contato), combine com pelo menos um filtro base (ex.: Estado, Município, CNAE ou Situação Cadastral).',
+      );
+    }
 
     if (hasHeavyMultiCityCnaeCombination(filters)) {
       warnings.push(
@@ -318,6 +359,7 @@ export class CnpjCaptureService {
       expanded: expandedFilters,
       usedTermo,
       usedMultiCnae,
+      usedMultiCep,
     } = expandSearchFilters(filters, dto.termo);
     const pageLimit = dto.limite ?? 20;
     let rawCnpjs: string[] = [];
@@ -341,6 +383,7 @@ export class CnpjCaptureService {
     } else {
       const reasons: string[] = [];
       if (usedMultiCnae) reasons.push('múltiplos CNAEs');
+      if (usedMultiCep) reasons.push('múltiplos CEPs');
       if (usedTermo) reasons.push('busca unificada em razão social + nome fantasia');
       warnings.push(
         `A API de CNPJ atual não combina ${reasons.join(' e ')} numa única chamada; agregamos ${expandedFilters.length} buscas e removemos duplicidades nesta página (paginação por cursor fica disponível em consultas simples).`,
@@ -395,8 +438,8 @@ export class CnpjCaptureService {
     const existingSet = await this.findExistingPoolCnpjs(tenantId, cnpjs);
     let latestQuota: CnpjApiQuotaInfo = searchQuota;
 
-    const shouldEnrich = dto.enrich !== false;
-    const items: CnpjCaptureCandidate[] = shouldEnrich
+    const shouldEnrich = hasPostFilters || dto.enrich !== false;
+    const enrichedItems: CnpjCaptureCandidate[] = shouldEnrich
       ? await mapWithConcurrency(cnpjs, ENRICH_CONCURRENCY, async (cnpj) => {
           try {
             const enriched = await this.client.getCnpj(cnpj);
@@ -417,6 +460,16 @@ export class CnpjCaptureService {
           }
         })
       : cnpjs.map((cnpj) => buildMinimalCandidate(cnpj, existingSet.has(cnpj)));
+
+    const items = hasPostFilters
+      ? enrichedItems.filter((item) => matchesPostFilter(item, postCriteria))
+      : enrichedItems;
+
+    if (hasPostFilters) {
+      warnings.push(
+        `Filtros aplicados após consulta na API (${postFilterLabels.join(', ')}): exibindo ${items.length} de ${enrichedItems.length} empresa(s) desta página que atendem aos critérios.`,
+      );
+    }
 
     return {
       items,
@@ -674,6 +727,22 @@ export class CnpjCaptureService {
     dto: ImportBatchCnpjCaptureDto,
   ): Promise<CnpjCaptureBatchImportResult> {
     const filters = extractFilters(dto);
+    const { criteria: postCriteria, activeLabels: postFilterLabels } =
+      extractPostFilterCriteria(dto);
+    const hasPostFilters = postFilterLabels.length > 0;
+
+    if (
+      hasPostFilters &&
+      Object.keys(filters).length === 0 &&
+      !dto.termo?.trim()
+    ) {
+      throw new BusinessException(
+        422,
+        'CNPJ_FILTER_REQUIRED',
+        'Para usar filtros adicionais (bairro, DDD, capital social, MEI/Simples ou contato), combine com pelo menos um filtro base (ex.: Estado, Município, CNAE ou Situação Cadastral).',
+      );
+    }
+
     const { expanded: expandedFilters } = expandSearchFilters(
       filters,
       dto.termo,
@@ -681,6 +750,22 @@ export class CnpjCaptureService {
     const maxLeads = Math.min(Math.max(dto.max_leads ?? 25, 1), 100);
     const collected: string[] = [];
     const seen = new Set<string>();
+
+    const acceptCnpj = async (cnpj: string): Promise<boolean> => {
+      if (!hasPostFilters) return true;
+      try {
+        const lookup = await this.client.getCnpj(cnpj);
+        if (!lookup) return false;
+        const candidate = mapCnpjApiRecordToCandidate(lookup.record, {
+          alreadyInPool: false,
+          cached304: lookup.cached304,
+          fallbackCnpj: cnpj,
+        });
+        return matchesPostFilter(candidate, postCriteria);
+      } catch {
+        return false;
+      }
+    };
 
     let cursor = expandedFilters.length === 1 ? dto.cursor : undefined;
     let pagesVisited = 0;
@@ -714,7 +799,9 @@ export class CnpjCaptureService {
           for (const cnpj of pageCnpjs) {
             seen.add(cnpj);
             if (!existingSet.has(cnpj) && collected.length < maxLeads) {
-              collected.push(cnpj);
+              if (await acceptCnpj(cnpj)) {
+                collected.push(cnpj);
+              }
             }
           }
         }
@@ -754,7 +841,9 @@ export class CnpjCaptureService {
           for (const cnpj of pageCnpjs) {
             seen.add(cnpj);
             if (!existingSet.has(cnpj) && collected.length < maxLeads) {
-              collected.push(cnpj);
+              if (await acceptCnpj(cnpj)) {
+                collected.push(cnpj);
+              }
             }
           }
         }

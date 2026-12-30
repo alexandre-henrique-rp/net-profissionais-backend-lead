@@ -522,4 +522,124 @@ describe('CnpjCaptureService', () => {
       result.warnings.some((warning) => /agregamos 2 buscas/i.test(warning)),
     ).toBe(true);
   });
+
+  it('aplica pós-filtros adicionais, exige filtro base e agrega múltiplos CEPs', async () => {
+    const prisma = {
+      tenantLead: {
+        findMany: vi.fn().mockResolvedValue([]),
+      },
+    };
+    const searchCnpjs = vi
+      .fn()
+      .mockResolvedValueOnce({
+        response: {
+          paginacao: {
+            limite: 10,
+            total: 2,
+            total_limitado: false,
+            tem_proxima_pagina: false,
+            tem_pagina_anterior: false,
+            cursor_consulta_atual: null,
+            cursor_pagina_atual: 'p1',
+            proximo_cursor: null,
+            cursor_anterior: null,
+          },
+          data: ['11111111000111', '22222222000122'],
+        },
+        quota: QUOTA,
+      })
+      .mockResolvedValueOnce({
+        response: {
+          paginacao: {
+            limite: 10,
+            total: 1,
+            total_limitado: false,
+            tem_proxima_pagina: false,
+            tem_pagina_anterior: false,
+            cursor_consulta_atual: null,
+            cursor_pagina_atual: 'p2',
+            proximo_cursor: null,
+            cursor_anterior: null,
+          },
+          data: ['33333333000133'],
+        },
+        quota: QUOTA,
+      });
+
+    const client = {
+      isEnabled: () => true,
+      getBaseUrl: () => 'https://cnpj.example.test',
+      getLastQuota: () => QUOTA,
+      searchCnpjs,
+      getCnpj: vi.fn(async (cnpj: string) => {
+        const base = makeRecord(cnpj, `Empresa ${cnpj.slice(-4)}`);
+        if (cnpj === '11111111000111') {
+          base.capital_social = '200000.00';
+          base.simples = { simples: 'Sim', mei: 'Não' };
+          base.estabelecimento = {
+            ...base.estabelecimento,
+            tipo: 'Matriz',
+            bairro: 'CENTRO',
+            ddd1: '11',
+            telefone1: '998887777',
+            email: 'ok@empresa.test',
+          };
+        } else if (cnpj === '22222222000122') {
+          base.capital_social = '10000.00';
+          base.simples = { simples: 'Sim', mei: 'Sim' };
+          base.estabelecimento = {
+            ...base.estabelecimento,
+            tipo: 'Filial',
+            bairro: 'PINHEIROS',
+            ddd1: '31',
+            telefone1: '32220000',
+            email: null,
+          };
+        } else {
+          base.capital_social = '150000.00';
+          base.simples = { simples: 'Sim', mei: 'Não' };
+          base.estabelecimento = {
+            ...base.estabelecimento,
+            tipo: 'Matriz',
+            bairro: 'CENTRO',
+            ddd1: '11',
+            telefone1: '988886666',
+            email: 'tres@empresa.test',
+          };
+        }
+        return { record: base, etag: '"e1"', cached304: false, quota: QUOTA };
+      }),
+    };
+
+    const service = new CnpjCaptureService(
+      prisma as unknown as PrismaService,
+      client as unknown as CnpjApiClient,
+    );
+
+    // Só pós-filtro sem filtro base deve rejeitar
+    await expect(
+      service.search('tenant-1', { somente_mei: true }),
+    ).rejects.toMatchObject({ code: 'CNPJ_FILTER_REQUIRED' });
+
+    const result = await service.search('tenant-1', {
+      cep: '01001000,30140071',
+      bairro: 'centro',
+      ddd: '11',
+      capital_social_min: 100_000,
+      excluir_mei: true,
+      somente_matriz: true,
+      somente_celular: true,
+      com_email: true,
+      limite: 10,
+    });
+
+    expect(searchCnpjs).toHaveBeenCalledTimes(2);
+    expect(result.items.map((item) => item.cnpj)).toEqual([
+      '11111111000111',
+      '33333333000133',
+    ]);
+    expect(
+      result.warnings.some((warning) => /Filtros aplicados após consulta/i.test(warning)),
+    ).toBe(true);
+  });
 });

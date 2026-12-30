@@ -7,6 +7,7 @@ import {
   IsBoolean,
   IsEnum,
   IsInt,
+  IsNumber,
   IsOptional,
   IsString,
   Matches,
@@ -149,16 +150,127 @@ export class CnpjCaptureFiltersDto {
   })
   cidade_id?: string;
 
-  @ApiPropertyOptional({ example: '30140071' })
+  @ApiPropertyOptional({
+    example: '01001000,30140071',
+    description: 'Um ou até 10 CEPs de 7 a 8 dígitos separados por vírgula.',
+  })
   @Transform(({ value }) => {
     if (typeof value !== 'string') return value;
-    const digits = value.replace(/\D/g, '');
-    return digits.length > 0 ? digits : undefined;
+    const unique = Array.from(
+      new Set(
+        value
+          .split(',')
+          .map((part) => part.replace(/\D/g, '').trim())
+          .filter(Boolean),
+      ),
+    );
+    return unique.length > 0 ? unique.join(',') : undefined;
   })
   @IsOptional()
   @IsString()
-  @MaxLength(8)
+  @MaxLength(120)
+  @Matches(/^\d{7,8}(,\d{7,8}){0,9}$/, {
+    message: 'cep deve conter de 1 a 10 CEPs numéricos de 7 a 8 dígitos separados por vírgula.',
+  })
   cep?: string;
+
+  @ApiPropertyOptional({
+    example: 'CENTRO,SAVASSI',
+    description: 'Um ou mais bairros separados por vírgula (pós-filtro).',
+  })
+  @Transform(trimOrUndefined)
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  bairro?: string;
+
+  @ApiPropertyOptional({
+    example: '11,31',
+    description: 'Um ou mais DDDs de 2 dígitos separados por vírgula (pós-filtro).',
+  })
+  @Transform(({ value }) => {
+    if (typeof value !== 'string') return value;
+    const unique = Array.from(
+      new Set(
+        value
+          .split(',')
+          .map((part) => part.replace(/\D/g, '').trim())
+          .filter(Boolean),
+      ),
+    );
+    return unique.length > 0 ? unique.join(',') : undefined;
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  @Matches(/^\d{2}(,\d{2}){0,19}$/, {
+    message: 'ddd deve conter códigos de 2 dígitos separados por vírgula.',
+  })
+  ddd?: string;
+
+  @ApiPropertyOptional({ example: 50000 })
+  @Type(() => Number)
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  capital_social_min?: number;
+
+  @ApiPropertyOptional({ example: 500000 })
+  @Type(() => Number)
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  capital_social_max?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  somente_mei?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  excluir_mei?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  somente_simples?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  excluir_simples?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  somente_matriz?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  somente_filial?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  com_telefone?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  somente_fixo?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  somente_celular?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  com_email?: boolean;
 
   @ApiPropertyOptional({ example: '02' })
   @Transform(trimOrUndefined)

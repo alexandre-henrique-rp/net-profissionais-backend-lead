@@ -31,6 +31,20 @@ function formatPhone(
   return d ? `${d}${n}` : n;
 }
 
+function mapEstablishmentType(
+  value: string | null | undefined,
+): 'MATRIZ' | 'FILIAL' | null {
+  const cleaned = cleanText(value);
+  if (!cleaned) return null;
+  const normalized = cleaned
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase();
+  if (normalized === 'MATRIZ' || normalized === '1') return 'MATRIZ';
+  if (normalized === 'FILIAL' || normalized === '2') return 'FILIAL';
+  return null;
+}
+
 function mapYesNo(value: string | null | undefined): boolean | null {
   if (!value) return null;
   const normalized = value
@@ -80,6 +94,7 @@ export function mapCnpjApiRecordToCandidate(
     tradeName: cleanText(est?.nome_fantasia),
     situacaoCadastral: cleanText(est?.situacao_cadastral),
     openingDate: cleanText(est?.data_inicio_atividade),
+    establishmentType: mapEstablishmentType(est?.tipo),
     primaryCnae: cnaeId,
     cnaeDescription: cleanText(est?.atividade_principal?.descricao),
     capitalSocial: toFiniteNumber(record.capital_social),
@@ -116,6 +131,7 @@ export function buildMinimalCandidate(
     tradeName: null,
     situacaoCadastral: null,
     openingDate: null,
+    establishmentType: null,
     primaryCnae: null,
     cnaeDescription: null,
     capitalSocial: null,
