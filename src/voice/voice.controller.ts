@@ -1,7 +1,16 @@
-import { Body, Controller, Delete, Get, HttpCode, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Header,
+  HttpCode,
+  Post,
+} from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../common/auth/current-user.decorator.js';
 import type { AuthUser } from '../common/auth/auth.types.js';
+import { SkipEnvelope } from '../common/http/skip-envelope.decorator.js';
 import {
   ExecuteVoiceCommandDto,
   ParseVoiceCommandDto,
@@ -67,5 +76,25 @@ export class VoiceController {
   @ApiResponse({ status: 201, description: 'Tarefa ou agendamento criado.' })
   execute(@CurrentUser() user: AuthUser, @Body() dto: ExecuteVoiceCommandDto) {
     return this.voice.execute(user, dto);
+  }
+
+  @Post('command/plain')
+  @HttpCode(200)
+  @SkipEnvelope()
+  @Header('Content-Type', 'text/plain; charset=utf-8')
+  @ApiOperation({
+    summary:
+      'Cria tarefa ou agendamento por voz e devolve confirmação em texto puro (ideal para Siri / HTTP Shortcuts)',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Mensagem pronta para leitura em voz alta ou exibição direta.',
+  })
+  async executePlain(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: ExecuteVoiceCommandDto,
+  ): Promise<string> {
+    const result = await this.voice.execute(user, dto);
+    return result.message;
   }
 }
