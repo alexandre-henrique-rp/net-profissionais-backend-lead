@@ -38,17 +38,17 @@ const normalizeCnaeCsv = ({ value }: { value: unknown }) => {
   return unique.length > 0 ? unique.join(',') : undefined;
 };
 
-/** Filtros oficiais suportados por `GET /v1/cnpj` + `termo` (expandido pelo backend). */
+/** Filtros oficiais suportados nativamente por `GET /v1/cnpj`. */
 export class CnpjCaptureFiltersDto {
   @ApiPropertyOptional({
     example: 'SOLAR,ENERGIA',
     description:
-      'Um ou mais termos (mín. 3 letras) separados por vírgula para buscar em Razão Social OU Nome Fantasia.',
+      'De 1 a 10 termos (mín. 3 letras) separados por vírgula para buscar em Razão Social OU Nome Fantasia.',
   })
   @Transform(trimOrUndefined)
   @IsOptional()
   @IsString()
-  @MaxLength(200)
+  @MaxLength(300)
   termo?: string;
 
   @ApiPropertyOptional({
@@ -176,17 +176,17 @@ export class CnpjCaptureFiltersDto {
 
   @ApiPropertyOptional({
     example: 'CENTRO,SAVASSI',
-    description: 'Um ou mais bairros separados por vírgula (pós-filtro).',
+    description: 'De 1 a 20 bairros separados por vírgula.',
   })
   @Transform(trimOrUndefined)
   @IsOptional()
   @IsString()
-  @MaxLength(200)
+  @MaxLength(600)
   bairro?: string;
 
   @ApiPropertyOptional({
     example: '11,31',
-    description: 'Um ou mais DDDs de 2 dígitos separados por vírgula (pós-filtro).',
+    description: 'De 1 a 20 DDDs de 2 dígitos separados por vírgula.',
   })
   @Transform(({ value }) => {
     if (typeof value !== 'string') return value;
@@ -221,6 +221,11 @@ export class CnpjCaptureFiltersDto {
   @IsNumber()
   @Min(0)
   capital_social_max?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  mei?: boolean;
 
   @ApiPropertyOptional()
   @IsOptional()

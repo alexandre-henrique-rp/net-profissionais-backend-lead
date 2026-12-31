@@ -5,7 +5,7 @@ import type {
 } from '../../generated/prisma/client.js';
 import type { TenantLeadResponse } from '../../leads/leads.mapper.js';
 
-/** Os 18 filtros oficiais aceitos por `GET /v1/cnpj`. */
+/** Filtros oficiais aceitos por `GET /v1/cnpj`. */
 export const ALLOWED_CNPJ_FILTERS = [
   'atividade_principal_id',
   'atividade_secundaria_id',
@@ -25,6 +25,24 @@ export const ALLOWED_CNPJ_FILTERS = [
   'socio_cpf_cnpj',
   'data_inicio_atividade_de',
   'data_inicio_atividade_ate',
+  // interruptores (valor "true")
+  'mei',
+  'somente_mei',
+  'excluir_mei',
+  'somente_simples',
+  'excluir_simples',
+  'somente_matriz',
+  'somente_filial',
+  'com_telefone',
+  'somente_fixo',
+  'somente_celular',
+  'com_email',
+  // valores e faixas
+  'bairro',
+  'ddd',
+  'termo',
+  'capital_social_min',
+  'capital_social_max',
 ] as const;
 
 export type CnpjApiFilterKey = (typeof ALLOWED_CNPJ_FILTERS)[number];
@@ -124,7 +142,7 @@ export interface CnpjApiPagination {
 export interface CnpjApiSearchResponse {
   paginacao: CnpjApiPagination;
   filtros_disponiveis?: string[];
-  filtros_aplicados?: Record<string, string>;
+  filtros_aplicados?: Record<string, string | string[]>;
   data: string[];
 }
 
@@ -239,7 +257,7 @@ export interface CnpjCaptureLookupResponse {
 export interface CnpjCaptureSearchResult {
   items: CnpjCaptureCandidate[];
   pagination: CnpjApiPagination;
-  filtersApplied: Record<string, string>;
+  filtersApplied: Record<string, string | string[]>;
   quota: CnpjApiQuotaInfo;
   warnings: string[];
 }

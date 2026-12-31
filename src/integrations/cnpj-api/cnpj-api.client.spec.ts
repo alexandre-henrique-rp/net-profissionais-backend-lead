@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BusinessException } from '../../common/errors/business.exception.js';
 import type { RedisService } from '../../redis/redis.service.js';
+import { ALLOWED_CNPJ_FILTERS } from './cnpj-api.types.js';
 import { CnpjApiClient } from './cnpj-api.client.js';
 
 const ORIGINAL_ENV = { ...process.env };
@@ -493,5 +494,136 @@ describe('CnpjApiClient', () => {
 
     // 1 token + 1 naturezas + 1 situações
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('ALLOWED_CNPJ_FILTERS inclui todos os novos filtros nativos da API', () => {
+    const novos = [
+      'mei',
+      'somente_mei',
+      'excluir_mei',
+      'somente_simples',
+      'excluir_simples',
+      'somente_matriz',
+      'somente_filial',
+      'com_telefone',
+      'somente_fixo',
+      'somente_celular',
+      'com_email',
+      'bairro',
+      'ddd',
+      'termo',
+      'capital_social_min',
+      'capital_social_max',
+    ];
+    for (const key of novos) {
+      expect(ALLOWED_CNPJ_FILTERS).toContain(key);
+    }
+  });
+
+  it('envia somente_mei, bairro, ddd, capital e termo na URL e rejeita enrich/max_leads', async () => {
+    const redis = makeRedis();
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        makeJsonResponse({ access_token: 'tok-filtros', expires_in: 3600 }),
+      )
+      .mockResolvedValueOnce(
+        makeJsonResponse({
+          paginacao: {
+            limite: 20,
+            total: 1000,
+            total_limitado: true,
+            tem_proxima_pagina: true,
+            tem_pagina_anterior: false,
+            cursor_consulta_atual: null,
+            cursor_pagina_atual: 'p1',
+            proximo_cursor: 'cur-2',
+            cursor_anterior: null,
+          },
+          filtros_aplicados: {
+            estado_id: 'SP',
+            cidade_id: ['6969'],
+            mei: 'true',
+          },
+          data: ['35871929000170'],
+        }),
+      );
+    globalThis.fetch = fetchMock;
+
+    const client = new CnpjApiClient(redis as unknown as RedisService);
+
+    await expect(
+      client.searchCnpjs({
+        estado_id: 'SP',
+        enrich: 'true',
+      } as unknown as Record<string, string>),
+    ).rejects.toMatchObject({ code: 'CNPJ_FILTER_UNKNOWN' });
+
+    await expect(
+      client.searchCnpjs({
+        estado_id: 'SP',
+        max_leads: '50',
+      } as unknown as Record<string, string>),
+    ).rejects.toMatchObject({ code: 'CNPJ_FILTER_UNKNOWN' });
+
+    const { response } = await client.searchCnpjs(
+      {
+        situacao_cadastral: '02',
+        estado_id: 'SP',
+        cidade_id: '6969',
+        somente_mei: 'true',
+        bairro: 'centro,bela vista',
+        ddd: '11',
+        capital_social_min: '10000.5',
+        termo: 'SOLAR',
+      },
+      { limite: 20 },
+    );
+
+    const calledUrl = new URL(String(fetchMock.mock.calls[1][0]));
+    expect(calledUrl.searchParams.get('somente_mei')).toBe('true');
+    expect(calledUrl.searchParams.get('bairro')).toBe('centro,bela vista');
+    expect(calledUrl.searchParams.get('ddd')).toBe('11');
+    expect(calledUrl.searchParams.get('capital_social_min')).toBe('10000.5');
+    expect(calledUrl.searchParams.get('termo')).toBe('SOLAR');
+    expect(calledUrl.searchParams.has('enrich')).toBe(false);
+    expect(calledUrl.searchParams.has('max_leads')).toBe(false);
+    expect(response.filtros_aplicados).toEqual({
+      estado_id: 'SP',
+      cidade_id: ['6969'],
+      mei: 'true',
+    });
+  });
+
+  it('mapeia 422 filtro_invalido preservando a mensagem devolvida pela API', async () => {
+    const redis = makeRedis();
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        makeJsonResponse({ access_token: 'tok-err', expires_in: 3600 }),
+      )
+      .mockResolvedValueOnce(
+        makeJsonResponse(
+          {
+            erro: 'filtro_invalido',
+            mensagem: 'somente_fixo e somente_celular não combinam',
+          },
+          422,
+        ),
+      );
+    globalThis.fetch = fetchMock;
+
+    const client = new CnpjApiClient(redis as unknown as RedisService);
+
+    await expect(
+      client.searchCnpjs({
+        estado_id: 'SP',
+        somente_fixo: 'true',
+        somente_celular: 'true',
+      }),
+    ).rejects.toMatchObject({
+      code: 'CNPJ_FILTER_INVALID',
+      message: 'somente_fixo e somente_celular não combinam',
+    });
   });
 });

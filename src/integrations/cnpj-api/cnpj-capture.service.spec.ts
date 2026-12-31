@@ -288,48 +288,29 @@ describe('CnpjCaptureService', () => {
     expect(results.map((item) => item.codigo)).toEqual(['6204000']);
   });
 
-  it('agrega buscas com múltiplos CNAEs principais e secundário separado, deduplicando CNPJs', async () => {
+  it('envia múltiplos CNAEs principais e secundário em uma única chamada nativa', async () => {
     const prisma = {
       tenantLead: {
         findMany: vi.fn().mockResolvedValue([]),
       },
     };
-    const searchCnpjs = vi
-      .fn()
-      .mockResolvedValueOnce({
-        response: {
-          paginacao: {
-            limite: 10,
-            total: 2,
-            total_limitado: false,
-            tem_proxima_pagina: false,
-            tem_pagina_anterior: false,
-            cursor_consulta_atual: null,
-            cursor_pagina_atual: 'p1',
-            proximo_cursor: null,
-            cursor_anterior: null,
-          },
-          data: ['11111111000111', '22222222000122'],
+    const searchCnpjs = vi.fn().mockResolvedValueOnce({
+      response: {
+        paginacao: {
+          limite: 10,
+          total: 3,
+          total_limitado: false,
+          tem_proxima_pagina: false,
+          tem_pagina_anterior: false,
+          cursor_consulta_atual: null,
+          cursor_pagina_atual: 'p1',
+          proximo_cursor: null,
+          cursor_anterior: null,
         },
-        quota: QUOTA,
-      })
-      .mockResolvedValueOnce({
-        response: {
-          paginacao: {
-            limite: 10,
-            total: 2,
-            total_limitado: false,
-            tem_proxima_pagina: false,
-            tem_pagina_anterior: false,
-            cursor_consulta_atual: null,
-            cursor_pagina_atual: 'p2',
-            proximo_cursor: null,
-            cursor_anterior: null,
-          },
-          data: ['22222222000122', '33333333000133'],
-        },
-        quota: QUOTA,
-      });
+        data: ['11111111000111', '22222222000122', '33333333000133'],
+      },
+      quota: QUOTA,
+    });
 
     const client = {
       isEnabled: () => true,
@@ -355,36 +336,22 @@ describe('CnpjCaptureService', () => {
       limite: 10,
     });
 
-    expect(searchCnpjs).toHaveBeenCalledTimes(2);
-    expect(searchCnpjs).toHaveBeenNthCalledWith(
-      1,
+    expect(searchCnpjs).toHaveBeenCalledTimes(1);
+    expect(searchCnpjs).toHaveBeenCalledWith(
       {
-        atividade_principal_id: '6201501',
+        atividade_principal_id: '6201501,6203100',
         atividade_secundaria_id: '6204000',
       },
-      { limite: 10 },
-    );
-    expect(searchCnpjs).toHaveBeenNthCalledWith(
-      2,
-      {
-        atividade_principal_id: '6203100',
-        atividade_secundaria_id: '6204000',
-      },
-      { limite: 10 },
+      { limite: 10, cursor: undefined },
     );
     expect(result.items.map((item) => item.cnpj)).toEqual([
       '11111111000111',
       '22222222000122',
       '33333333000133',
     ]);
-    expect(
-      result.warnings.some((warning) => /agregamos 2 buscas/i.test(warning)),
-    ).toBe(true);
-    expect(result.pagination.tem_proxima_pagina).toBe(false);
-    expect(result.pagination.proximo_cursor).toBeNull();
   });
 
-  it('rejeita mais de 10 combinações de CNAEs', async () => {
+  it('rejeita mais de 20 CNAEs principais e mais de 10 termos antes de chamar a API', async () => {
     const prisma = {};
     const client = {
       isEnabled: () => true,
@@ -398,12 +365,23 @@ describe('CnpjCaptureService', () => {
       client as unknown as CnpjApiClient,
     );
 
+    const vinteEUmCnaes = Array.from({ length: 21 }, (_, i) =>
+      String(6200000 + i),
+    ).join(',');
+
     await expect(
       service.search('tenant-1', {
-        atividade_principal_id: '6201501,6203100,6204000,6209100',
-        atividade_secundaria_id: '6311900,6319400,6391700',
+        atividade_principal_id: vinteEUmCnaes,
       }),
-    ).rejects.toMatchObject({ code: 'CNPJ_TOO_MANY_CNAE_COMBINATIONS' });
+    ).rejects.toMatchObject({ code: 'CNPJ_FILTER_INVALID' });
+
+    const onzeTermos = Array.from({ length: 11 }, (_, i) => `SOLAR${i}`).join(
+      ',',
+    );
+    await expect(
+      service.search('tenant-1', { termo: onzeTermos }),
+    ).rejects.toMatchObject({ code: 'CNPJ_FILTER_INVALID' });
+
     expect(client.searchCnpjs).not.toHaveBeenCalled();
   });
 
@@ -432,48 +410,30 @@ describe('CnpjCaptureService', () => {
     ]);
   });
 
-  it('expande termo em razao_social e nome_fantasia deduplicando CNPJs e rejeita termo < 3 letras', async () => {
+  it('envia termo diretamente para a API e rejeita termo com menos de 3 letras', async () => {
     const prisma = {
       tenantLead: {
         findMany: vi.fn().mockResolvedValue([]),
       },
     };
-    const searchCnpjs = vi
-      .fn()
-      .mockResolvedValueOnce({
-        response: {
-          paginacao: {
-            limite: 10,
-            total: 1,
-            total_limitado: false,
-            tem_proxima_pagina: false,
-            tem_pagina_anterior: false,
-            cursor_consulta_atual: null,
-            cursor_pagina_atual: 'p1',
-            proximo_cursor: null,
-            cursor_anterior: null,
-          },
-          data: ['11111111000111'],
+    const searchCnpjs = vi.fn().mockResolvedValueOnce({
+      response: {
+        paginacao: {
+          limite: 10,
+          total: 2,
+          total_limitado: false,
+          tem_proxima_pagina: false,
+          tem_pagina_anterior: false,
+          cursor_consulta_atual: null,
+          cursor_pagina_atual: 'p1',
+          proximo_cursor: null,
+          cursor_anterior: null,
         },
-        quota: QUOTA,
-      })
-      .mockResolvedValueOnce({
-        response: {
-          paginacao: {
-            limite: 10,
-            total: 2,
-            total_limitado: false,
-            tem_proxima_pagina: false,
-            tem_pagina_anterior: false,
-            cursor_consulta_atual: null,
-            cursor_pagina_atual: 'p2',
-            proximo_cursor: null,
-            cursor_anterior: null,
-          },
-          data: ['11111111000111', '22222222000122'],
-        },
-        quota: QUOTA,
-      });
+        filtros_aplicados: { termo: 'SOLAR' },
+        data: ['11111111000111', '22222222000122'],
+      },
+      quota: QUOTA,
+    });
 
     const client = {
       isEnabled: () => true,
@@ -502,69 +462,42 @@ describe('CnpjCaptureService', () => {
       limite: 10,
     });
 
-    expect(searchCnpjs).toHaveBeenCalledTimes(2);
-    expect(searchCnpjs).toHaveBeenNthCalledWith(
-      1,
-      { razao_social: 'SOLAR' },
-      { limite: 10 },
-    );
-    expect(searchCnpjs).toHaveBeenNthCalledWith(
-      2,
-      { nome_fantasia: 'SOLAR' },
-      { limite: 10 },
+    expect(searchCnpjs).toHaveBeenCalledTimes(1);
+    expect(searchCnpjs).toHaveBeenCalledWith(
+      { termo: 'SOLAR' },
+      { limite: 10, cursor: undefined },
     );
     expect(result.items.map((item) => item.cnpj)).toEqual([
       '11111111000111',
       '22222222000122',
     ]);
     expect(result.filtersApplied.termo).toBe('SOLAR');
-    expect(
-      result.warnings.some((warning) => /agregamos 2 buscas/i.test(warning)),
-    ).toBe(true);
   });
 
-  it('aplica pós-filtros adicionais, exige filtro base e agrega múltiplos CEPs', async () => {
+  it('envia interruptores ligados como "true", omite desligados/enrich e não filtra items em memória', async () => {
     const prisma = {
       tenantLead: {
         findMany: vi.fn().mockResolvedValue([]),
       },
     };
-    const searchCnpjs = vi
-      .fn()
-      .mockResolvedValueOnce({
-        response: {
-          paginacao: {
-            limite: 10,
-            total: 2,
-            total_limitado: false,
-            tem_proxima_pagina: false,
-            tem_pagina_anterior: false,
-            cursor_consulta_atual: null,
-            cursor_pagina_atual: 'p1',
-            proximo_cursor: null,
-            cursor_anterior: null,
-          },
-          data: ['11111111000111', '22222222000122'],
+    const searchCnpjs = vi.fn().mockResolvedValueOnce({
+      response: {
+        paginacao: {
+          limite: 20,
+          total: 2,
+          total_limitado: false,
+          tem_proxima_pagina: false,
+          tem_pagina_anterior: false,
+          cursor_consulta_atual: null,
+          cursor_pagina_atual: 'p1',
+          proximo_cursor: null,
+          cursor_anterior: null,
         },
-        quota: QUOTA,
-      })
-      .mockResolvedValueOnce({
-        response: {
-          paginacao: {
-            limite: 10,
-            total: 1,
-            total_limitado: false,
-            tem_proxima_pagina: false,
-            tem_pagina_anterior: false,
-            cursor_consulta_atual: null,
-            cursor_pagina_atual: 'p2',
-            proximo_cursor: null,
-            cursor_anterior: null,
-          },
-          data: ['33333333000133'],
-        },
-        quota: QUOTA,
-      });
+        filtros_aplicados: { mei: 'true' },
+        data: ['11111111000111', '22222222000122'],
+      },
+      quota: QUOTA,
+    });
 
     const client = {
       isEnabled: () => true,
@@ -573,40 +506,8 @@ describe('CnpjCaptureService', () => {
       searchCnpjs,
       getCnpj: vi.fn(async (cnpj: string) => {
         const base = makeRecord(cnpj, `Empresa ${cnpj.slice(-4)}`);
-        if (cnpj === '11111111000111') {
-          base.capital_social = '200000.00';
-          base.simples = { simples: 'Sim', mei: 'Não' };
-          base.estabelecimento = {
-            ...base.estabelecimento,
-            tipo: 'Matriz',
-            bairro: 'CENTRO',
-            ddd1: '11',
-            telefone1: '998887777',
-            email: 'ok@empresa.test',
-          };
-        } else if (cnpj === '22222222000122') {
-          base.capital_social = '10000.00';
-          base.simples = { simples: 'Sim', mei: 'Sim' };
-          base.estabelecimento = {
-            ...base.estabelecimento,
-            tipo: 'Filial',
-            bairro: 'PINHEIROS',
-            ddd1: '31',
-            telefone1: '32220000',
-            email: null,
-          };
-        } else {
-          base.capital_social = '150000.00';
-          base.simples = { simples: 'Sim', mei: 'Não' };
-          base.estabelecimento = {
-            ...base.estabelecimento,
-            tipo: 'Matriz',
-            bairro: 'CENTRO',
-            ddd1: '11',
-            telefone1: '988886666',
-            email: 'tres@empresa.test',
-          };
-        }
+        // Mesmo com mei: 'Não' no mock de detalhe, o service NÃO deve descartar em memória.
+        base.simples = { simples: 'Sim', mei: 'Não' };
         return { record: base, etag: '"e1"', cached304: false, quota: QUOTA };
       }),
     };
@@ -616,30 +517,68 @@ describe('CnpjCaptureService', () => {
       client as unknown as CnpjApiClient,
     );
 
-    // Só pós-filtro sem filtro base deve rejeitar
-    await expect(
-      service.search('tenant-1', { somente_mei: true }),
-    ).rejects.toMatchObject({ code: 'CNPJ_FILTER_REQUIRED' });
-
-    const result = await service.search('tenant-1', {
-      cep: '01001000,30140071',
+    const soloMei = await service.search('tenant-1', {
+      somente_mei: true,
+      excluir_mei: false,
+      com_telefone: false,
       bairro: 'centro',
       ddd: '11',
-      capital_social_min: 100_000,
-      excluir_mei: true,
-      somente_matriz: true,
-      somente_celular: true,
-      com_email: true,
-      limite: 10,
+      capital_social_min: 10000.5,
+      enrich: true,
+      limite: 20,
     });
 
-    expect(searchCnpjs).toHaveBeenCalledTimes(2);
-    expect(result.items.map((item) => item.cnpj)).toEqual([
-      '11111111000111',
-      '33333333000133',
-    ]);
-    expect(
-      result.warnings.some((warning) => /Filtros aplicados após consulta/i.test(warning)),
-    ).toBe(true);
+    expect(searchCnpjs).toHaveBeenCalledTimes(1);
+    const sentFilters = searchCnpjs.mock.calls[0][0] as Record<string, string>;
+    expect(sentFilters).toEqual({
+      somente_mei: 'true',
+      bairro: 'centro',
+      ddd: '11',
+      capital_social_min: '10000.5',
+    });
+    expect(sentFilters).not.toHaveProperty('excluir_mei');
+    expect(sentFilters).not.toHaveProperty('com_telefone');
+    expect(sentFilters).not.toHaveProperty('enrich');
+    expect(soloMei.items).toHaveLength(2);
+    expect(soloMei.warnings).toEqual([]);
+    expect(soloMei.filtersApplied).toEqual({ mei: 'true' });
+  });
+
+  it('rejeita combinações conflitantes antes de chamar a API', async () => {
+    const prisma = {};
+    const client = {
+      isEnabled: () => true,
+      getBaseUrl: () => 'https://cnpj.example.test',
+      getLastQuota: () => QUOTA,
+      searchCnpjs: vi.fn(),
+    };
+
+    const service = new CnpjCaptureService(
+      prisma as unknown as PrismaService,
+      client as unknown as CnpjApiClient,
+    );
+
+    await expect(
+      service.search('tenant-1', { somente_mei: true, excluir_mei: true }),
+    ).rejects.toMatchObject({ code: 'CNPJ_CONFLICTING_FILTERS' });
+    await expect(
+      service.search('tenant-1', {
+        somente_simples: true,
+        excluir_simples: true,
+      }),
+    ).rejects.toMatchObject({ code: 'CNPJ_CONFLICTING_FILTERS' });
+    await expect(
+      service.search('tenant-1', { somente_matriz: true, somente_filial: true }),
+    ).rejects.toMatchObject({ code: 'CNPJ_CONFLICTING_FILTERS' });
+    await expect(
+      service.search('tenant-1', { somente_fixo: true, somente_celular: true }),
+    ).rejects.toMatchObject({ code: 'CNPJ_CONFLICTING_FILTERS' });
+    await expect(
+      service.search('tenant-1', {
+        capital_social_min: 50000,
+        capital_social_max: 10000,
+      }),
+    ).rejects.toMatchObject({ code: 'CNPJ_CONFLICTING_FILTERS' });
+    expect(client.searchCnpjs).not.toHaveBeenCalled();
   });
 });
