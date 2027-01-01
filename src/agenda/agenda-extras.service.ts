@@ -14,6 +14,7 @@ import type { AgendaScopeValue } from './dto/agenda-event.dto.js';
 import type {
   CreateAgendaCommentDto,
   CreateAgendaSubtaskDto,
+  UpdateAgendaCommentDto,
   UpdateAgendaSubtaskDto,
 } from './dto/agenda-event-extras.dto.js';
 
@@ -87,6 +88,7 @@ export interface AgendaCommentResponse {
   author_name: string;
   author_avatar_url?: string | null;
   created_at: Date;
+  updated_at: Date;
   views?: CommentViewItemResponse[];
 }
 
@@ -178,6 +180,7 @@ export class AgendaExtrasService {
             userId: true,
             authorName: true,
             createdAt: true,
+            updatedAt: true,
             user: { select: { avatarUpdatedAt: true } },
             views: {
               orderBy: [{ viewedAt: 'asc' }],
@@ -362,6 +365,7 @@ export class AgendaExtrasService {
         userId: true,
         authorName: true,
         createdAt: true,
+        updatedAt: true,
         user: { select: { avatarUpdatedAt: true } },
         views: {
           orderBy: [{ viewedAt: 'asc' }],
@@ -395,7 +399,9 @@ export class AgendaExtrasService {
 
     const uuidRegex =
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    const unicos = [...new Set(dto.comment_ids.filter((id) => uuidRegex.test(id)))];
+    const unicos = [
+      ...new Set(dto.comment_ids.filter((id) => uuidRegex.test(id))),
+    ];
 
     if (unicos.length === 0) return [];
 
@@ -424,6 +430,7 @@ export class AgendaExtrasService {
         userId: true,
         authorName: true,
         createdAt: true,
+        updatedAt: true,
         user: { select: { avatarUpdatedAt: true } },
         views: {
           orderBy: [{ viewedAt: 'asc' }],
@@ -444,6 +451,62 @@ export class AgendaExtrasService {
         views: response.views ?? [],
       };
     });
+  }
+
+  /** `PATCH /agenda/:id/comments/:commentId` — autor, dono do evento ou Admin. */
+  async updateComment(
+    user: AuthUser,
+    eventId: string,
+    commentId: string,
+    dto: UpdateAgendaCommentDto,
+  ): Promise<AgendaCommentResponse> {
+    const evento = await this.loadEvent(user.tenantId, eventId);
+
+    const comentario = await this.prisma.agendaEventComment.findFirst({
+      where: { id: commentId, eventId },
+      select: { id: true, userId: true },
+    });
+
+    if (!comentario) {
+      throw new BusinessException(
+        404,
+        AGENDA_EXTRAS_ERROR_CODES.commentNotFound,
+        'Comentário não encontrado neste agendamento.',
+      );
+    }
+
+    this.assertCanManageEntry(user, evento, comentario.userId);
+
+    const atualizado = await this.prisma.agendaEventComment.update({
+      where: { id: commentId },
+      data: { content: dto.content },
+      select: {
+        id: true,
+        content: true,
+        userId: true,
+        authorName: true,
+        createdAt: true,
+        updatedAt: true,
+        user: { select: { avatarUpdatedAt: true } },
+        views: {
+          orderBy: [{ viewedAt: 'asc' }],
+          select: {
+            viewedAt: true,
+            user: {
+              select: { id: true, name: true, avatarUpdatedAt: true },
+            },
+          },
+        },
+      },
+    });
+
+    this.emitChanged(
+      user.tenantId,
+      eventId,
+      evento.scope ?? 'GENERAL',
+      evento.ownerUserId,
+    );
+    return toCommentResponse(atualizado);
   }
 
   /** `DELETE /agenda/:id/comments/:commentId` — autor do comentário, dono do evento ou Admin. */
@@ -850,6 +913,7 @@ function toCommentResponse(comment: {
   userId: string | null;
   authorName: string;
   createdAt: Date;
+  updatedAt: Date;
   user?: { avatarUpdatedAt?: Date | null } | null;
   views?: {
     viewedAt: Date;
@@ -865,6 +929,7 @@ function toCommentResponse(comment: {
       ? buildUserAvatarUrl(comment.userId, comment.user?.avatarUpdatedAt)
       : null,
     created_at: comment.createdAt,
+    updated_at: comment.updatedAt,
     views: buildCommentViews(comment),
   };
 }

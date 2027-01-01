@@ -52,3 +52,16 @@ export class CreateAgendaCommentDto {
   @MaxLength(1000)
   content!: string;
 }
+
+/** Corpo do `PATCH /agenda/:id/comments/:commentId`. */
+export class UpdateAgendaCommentDto {
+  @ApiProperty({
+    example: 'Cliente confirmou presença com a equipe comercial.',
+    maxLength: 1000,
+  })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @IsNotEmpty({ message: 'O comentário não pode ficar vazio.' })
+  @MaxLength(1000)
+  content!: string;
+}

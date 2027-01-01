@@ -35,6 +35,7 @@ import { UpdateAgendaNotificationDto } from './dto/agenda-notification.dto.js';
 import {
   CreateAgendaCommentDto,
   CreateAgendaSubtaskDto,
+  UpdateAgendaCommentDto,
   UpdateAgendaSubtaskDto,
 } from './dto/agenda-event-extras.dto.js';
 import {
@@ -267,6 +268,24 @@ export class AgendaController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.extras.createComment(user, id, dto);
+  }
+
+  @Patch(':id/comments/:commentId')
+  @Roles('ADMIN', 'VENDEDOR', 'CAPTADOR', 'FINANCEIRO')
+  @ApiOperation({ summary: 'Edita um comentário do agendamento' })
+  @ApiResponse({ status: 200, description: 'Comentário editado.' })
+  @ApiResponse({
+    status: 403,
+    description: 'Não é autor, dono do evento nem Administrador.',
+  })
+  @ApiResponse({ status: 404, description: '`COMMENT_NOT_FOUND`.' })
+  updateComment(
+    @Param('id') id: string,
+    @Param('commentId') commentId: string,
+    @Body() dto: UpdateAgendaCommentDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.extras.updateComment(user, id, commentId, dto);
   }
 
   @Post(':id/comments/views')

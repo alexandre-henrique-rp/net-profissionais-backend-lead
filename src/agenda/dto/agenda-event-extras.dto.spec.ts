@@ -3,6 +3,7 @@ import { validate } from 'class-validator';
 import {
   CreateAgendaCommentDto,
   CreateAgendaSubtaskDto,
+  UpdateAgendaCommentDto,
   UpdateAgendaSubtaskDto,
 } from './agenda-event-extras.dto.js';
 
@@ -52,6 +53,26 @@ describe('AgendaEventExtrasDto', () => {
     ]);
 
     const longo = plainToInstance(CreateAgendaCommentDto, {
+      content: 'c'.repeat(1001),
+    });
+    expect(await validate(longo)).toEqual([
+      expect.objectContaining({ property: 'content' }),
+    ]);
+  });
+
+  it('valida edição de comentário com o mesmo contrato da criação', async () => {
+    const valido = plainToInstance(UpdateAgendaCommentDto, {
+      content: '  Texto corrigido. ',
+    });
+    expect(valido.content).toBe('Texto corrigido.');
+    expect(await validate(valido)).toEqual([]);
+
+    const vazio = plainToInstance(UpdateAgendaCommentDto, { content: '  ' });
+    expect(await validate(vazio)).toEqual([
+      expect.objectContaining({ property: 'content' }),
+    ]);
+
+    const longo = plainToInstance(UpdateAgendaCommentDto, {
       content: 'c'.repeat(1001),
     });
     expect(await validate(longo)).toEqual([

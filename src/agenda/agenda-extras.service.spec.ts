@@ -96,6 +96,7 @@ function createMockSetup() {
             userId: DONO_ID,
             authorName: 'Ana Vendedora',
             createdAt: new Date('2026-12-10T10:10:00.000Z'),
+            updatedAt: new Date('2026-12-10T10:10:00.000Z'),
           },
         ],
         attachments: [
@@ -178,8 +179,17 @@ function createMockSetup() {
           authorName: data.authorName,
           content: data.content,
           createdAt: new Date('2026-12-10T10:15:00.000Z'),
+          updatedAt: new Date('2026-12-10T10:15:00.000Z'),
         }),
       ),
+      update: vi.fn(async ({ data }: { data: { content: string } }) => ({
+        id: 'cmt-1',
+        userId: TERCEIRO_ID,
+        authorName: 'Outro Usuário',
+        content: data.content,
+        createdAt: new Date('2026-12-10T10:10:00.000Z'),
+        updatedAt: new Date('2026-12-10T10:20:00.000Z'),
+      })),
       delete: vi.fn(async () => ({ id: 'cmt-1' })),
     },
     agendaEventAttachment: {
@@ -326,6 +336,48 @@ describe('AgendaExtrasService', () => {
     expect(erro.code).toBe('FORBIDDEN');
   });
 
+  it('edita comentário para autor, dono ou Admin, preserva autoria e recusa outra pessoa @spec:AC-520', async () => {
+    const { service, prisma } = createMockSetup();
+
+    const editadoPeloAutor = await service.updateComment(
+      terceiro,
+      EVENTO_ID,
+      'cmt-1',
+      { content: 'Texto corrigido pelo autor.' },
+    );
+    expect(editadoPeloAutor).toMatchObject({
+      author_id: TERCEIRO_ID,
+      author_name: 'Outro Usuário',
+      content: 'Texto corrigido pelo autor.',
+      created_at: new Date('2026-12-10T10:10:00.000Z'),
+      updated_at: new Date('2026-12-10T10:20:00.000Z'),
+    });
+
+    await expect(
+      service.updateComment(dono, EVENTO_ID, 'cmt-1', {
+        content: 'Texto corrigido pelo dono.',
+      }),
+    ).resolves.toMatchObject({ content: 'Texto corrigido pelo dono.' });
+
+    await expect(
+      service.updateComment(admin, EVENTO_ID, 'cmt-1', {
+        content: 'Texto corrigido pelo Admin.',
+      }),
+    ).resolves.toMatchObject({ content: 'Texto corrigido pelo Admin.' });
+
+    prisma.agendaEventComment.findFirst.mockResolvedValueOnce({
+      id: 'cmt-1',
+      userId: TERCEIRO_ID,
+    });
+    const erro = await catchBusinessError(
+      service.updateComment(participante, EVENTO_ID, 'cmt-1', {
+        content: 'Tentativa sem permissão.',
+      }),
+    );
+    expect(erro.getStatus()).toBe(403);
+    expect(erro.code).toBe('FORBIDDEN');
+  });
+
   it('faz upload de arquivo válido, valida limites/extensões e permite download @spec:AC-342', async () => {
     const { service, prisma } = createMockSetup();
 
@@ -438,6 +490,9 @@ describe('AgendaExtrasService', () => {
       service.updateSubtask(admin, EVENTO_ID, 'sub-1', { completed: true }),
       service.deleteSubtask(admin, EVENTO_ID, 'sub-1'),
       service.createComment(admin, EVENTO_ID, { content: 'Comentário' }),
+      service.updateComment(admin, EVENTO_ID, 'cmt-1', {
+        content: 'Comentário editado',
+      }),
       service.deleteComment(admin, EVENTO_ID, 'cmt-1'),
       service.uploadAttachment(admin, EVENTO_ID, {
         originalname: 'doc.pdf',
